@@ -40,7 +40,6 @@ scripts/scrapers/
   lib/candidate.mjs                 # CandidateEvent shape, ONEOFF_FIELDS, titleCase, candidateToRow, computeRowUpdate, formatRow
   lib/exceptions.mjs                # resolveOccurrence, computeExceptionChanges — exception-proposal helpers
   fixtures/<venue>.html             # saved source snapshot for tests
-  state/<source>.json               # per-source state a source can propose to change (Scala's page number)
 .github/workflows/scrape.yml        # nightly cron + manual dispatch
 ```
 
@@ -63,7 +62,7 @@ fixture test; no runner changes. Each `sources/<venue>.mjs` exports:
 | `relevance` | `'all'` \| `'roster'` \| `'genre'` | Declared relevance policy — see below. |
 | `parse(html)` | pure fn → `CandidateEvent[]` | **No network.** Drives the fixture test. |
 | `scrape()` | async → `CandidateEvent[]` | `fetch(url)` + `parse()`. |
-| `stateProposal()` | optional, → `null` \| `{ path, content, note }` | Read by the runner after `scrape()`. A source that tracks a moving page (Scala) proposes a change to its own `state/<source>.json` here; the runner writes it and the workflow opens it as a separate PR. Never applied without review. |
+| `alertOnFailure` | optional boolean | When `true`, a failed `scrape()` is also written to `scrape-alerts.txt`, and the workflow's last step fails the nightly run on it (a red run and GitHub's failure email), even on a night with no PR. For a source whose failure means the page moved (Scala). |
 
 The split between `parse` (pure, fixture-tested) and `scrape` (fetch + parse) is
 deliberate: the parser's logic is fully testable against a saved HTML snapshot
@@ -258,18 +257,16 @@ In order:
   `workflow_dispatch` (manual run from the Actions tab).
 - **Steps:** checkout → `setup-node` (Node 20, npm cache) → `npm ci` →
   `node scripts/scrape.mjs` → `peter-evans/create-pull-request@v6`.
-- **Three PRs, all on fixed branches** so each is **updated in place**, never
+- **Two PRs, both on fixed branches** so each is **updated in place**, never
   nightly spam. An idle night = no diff = no PR.
   - **`bot/scrape`** — the events PR. `add-paths: data/oneoffs.csv` and
     `data/exceptions.csv`, `body-path: scrape-report.md`, `labels: data`.
   - **`bot/new-bands`** — roster curation, kept separate so event review isn't
     blocked on vetting an unknown act. `add-paths: data/bands.csv`; each new act
     is proposed as a row with `swing=unknown` for a human to set to `yes`/`no`.
-  - **`bot/source-updates`** — a source moving to a new page (today only
-    Scala: `lonnkrogen-N` → `N+1`). `add-paths: scripts/scrapers/state/*.json`,
-    `body-path: source-updates-report.md`. Merging it points the scraper at
-    the new page; it then probes the next number up.
-  - All three use `base: main`, `delete-branch: false`.
+  - Both use `base: main`, `delete-branch: false`.
+- **Last step, `Fail on source alerts`** (`if: always()`): fails the run when
+  `scrape-alerts.txt` is non-empty — see `alertOnFailure` above.
 - **No secrets.** It uses the built-in `GITHUB_TOKEN` (`permissions:
   contents: write`, `pull-requests: write`). This is exactly why this subsystem
   is unblocked, unlike Google-Form sync (needs a service-account JSON) or
@@ -296,7 +293,7 @@ venue registry.
 | **S:ta Clara Bierhaus** | `stockholm.staclara.se/calendar.html` | jazz/blues pub → `'roster'` | Events are `<calendar-entry>` elements under a month `<h2>` header, each with its data as JSON in an inline `<script>` (`date` = "Thu 19", `content` = `BAND 19-22<BR>genre` HTML). The `www.` root moved to a venue picker in Nov 2026. |
 | **Norrport** | `norrport.se/kalender/` | mixed venue → `'roster'` | Grid of `.np-grid-card` divs; date from the booking button's `data-date`; band name from title before `\|` (emoji and trailing `!`/`:` stripped). Cards usually list a start time only, so a missing `end` is filled as start + 3h, the venue's usual slot. Private ("Abonnerat") and closed days have no bookable button and are skipped. |
 | **Årstaliden** | `arstablick.com/Lindyhop.html` | Lindy night → `'all'` | Static `<li>` list; year from page text ("sommaren 2026"); `parse(html, refDate)` for test determinism. |
-| **Scala / Lönnkrogen** | `scalateatern.se/forestallning/lonnkrogen-N/` | swing night at a theatre → `'all'` | Scoped to the one swing show, not the venue. Scala re-creates the show page each season with a higher number; the current `N` is in `scripts/scrapers/state/scala.json`. Each night the source reads page `N` **and probes `N+1`** (Scala answers 404 for a slug that doesn't exist). When `N+1` appears as a Lönnkrogen page, its dates are proposed as usual and the source proposes bumping the state file to `N+1` — opened as the **`bot/source-updates`** PR. After merge it reads `N+1` and probes `N+2`. If both `N` and `N+1` are 404 the source fails loudly in the report. Cards (`.post-list--item` under `#datum-biljetter`) give day, short month and doors time; the year is resolved against Stockholm-today (a month more than two behind rolls into next year). No end time is published, so `end` is start + 4h (21:00 → 01:00, as the hand-entered rows). `price` comes from the page's "Entré:" line, normalised to the hand-entered format (`100/75 kr (student)`). Ids are `lonnkrogen-<date>`, not `scala-<date>`, to match the rows entered by hand before this source existed — the runner only proposes UPDATEs for an id it knows, so matching them keeps those rows current. The page's "Närmast på Scala" widget lists other shows and is ignored. |
+| **Scala / Lönnkrogen** | `scalateatern.se/forestallning/lonnkrogen-5/` | swing night at a theatre → `'all'` | Scoped to the one swing show, not the venue. A fixed URL: `lonnkrogen-5` has been in use since 2022 (earlier numbers were created 2020–22), so a move is rare. If the page answers 404, or stops being a Lönnkrogen page, the source throws and declares `alertOnFailure`, so the nightly run fails and someone updates `url` in `scala.mjs`. Cards (`.post-list--item` under `#datum-biljetter`) give day, short month and doors time; the year is resolved against Stockholm-today (a month more than two behind rolls into next year, a month more than nine ahead into last year). No end time is published, so `end` is start + 4h (21:00 → 01:00, as the hand-entered rows). `price` comes from the page's "Entré:" line, normalised to the hand-entered format (`100/75 kr (student)`). Ids are `lonnkrogen-<date>`, not `scala-<date>`, to match the rows entered by hand before this source existed — the runner only proposes UPDATEs for an id it knows, so matching them keeps those rows current. The page's "Närmast på Scala" widget lists other shows and is ignored. |
 | **Swing Magnifique (band)** | `swingmagnifique.com/gigs` | band gig list → `'all'` | **Hand-entered** — Bandzoogle page structure is complex and fragile; gigs added directly to `oneoffs.csv`. Cross-venue (Georgian House, S:t Eriks Jazzbar). |
 
 None of these expose a usable ICS/iCal feed, so **v1 is HTML parsing**.

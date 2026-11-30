@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, normalizePrice, isShowPage, relevance, scrape, stateProposal, readVersion, showUrl } from './scala.mjs';
+import { parse, normalizePrice, isShowPage, relevance, scrape, url } from './scala.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = (f) => readFileSync(path.join(here, '../fixtures', f), 'utf-8');
@@ -89,72 +89,32 @@ describe('scala parser', () => {
   });
 });
 
-// scrape() with fetch stubbed: `pages` maps a version number to the HTML it
-// serves; any other URL answers 404.
-function stubPages(pages) {
-  vi.stubGlobal('fetch', vi.fn(async (u) => {
-    const n = Object.keys(pages).find((k) => u === showUrl(Number(k)));
-    return n === undefined
-      ? { ok: false, status: 404, text: async () => '' }
-      : { ok: true, status: 200, text: async () => pages[n] };
-  }));
+// scrape() with fetch stubbed to answer `status` with `html`.
+function stubFetch(status, html = '') {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: status < 400, status, text: async () => html })));
 }
 
-const card = (day, month) => `<div class="post-list--item">
-  <div class="date"><span class="day">${day}</span><span class="month">${month}</span></div>
-  <div class="meta"><span>21:00</span></div><div class="title"><span>LÖNNKROGEN</span></div></div>`;
-const page = (...cards) => `<h1>LÖNNKROGEN</h1><div id="datum-biljetter"></div><div class="post-list">${cards.join('')}</div>`;
-
-describe('scala version check', () => {
+describe('scala alert when the page disappears', () => {
   afterEach(() => vi.unstubAllGlobals());
-  const N = readVersion();
 
-  it('reads only the current page while the next one is 404', async () => {
-    stubPages({ [N]: page(card('05', 'dec')) });
-    const got = await scrape();
-    expect(got.map((e) => e.url)).toEqual([showUrl(N)]);
-    expect(stateProposal()).toBeNull();
+  it('reads the show page', async () => {
+    stubFetch(200, showHtml);
+    expect((await scrape()).length).toBeGreaterThan(0);
+    expect(fetch).toHaveBeenCalledWith(url, expect.anything());
   });
 
-  it('proposes moving to N+1 when that page appears, and reads its dates', async () => {
-    stubPages({ [N]: page(card('05', 'dec')), [N + 1]: page(card('05', 'dec'), card('16', 'jan')) });
-    const got = await scrape();
-    expect(got.map((e) => e.url)).toEqual([showUrl(N + 1), showUrl(N + 1)]);
-    const p = stateProposal();
-    expect(p.path).toBe('scripts/scrapers/state/scala.json');
-    expect(JSON.parse(p.content)).toEqual({ version: N + 1 });
-    expect(p.note).toContain(`lonnkrogen-${N + 2}`);
+  it('fails loudly on a 404', async () => {
+    stubFetch(404);
+    await expect(scrape()).rejects.toThrow(/is gone \(404\).*update the url/);
   });
 
-  it('ignores an N+1 that is some other show', async () => {
-    stubPages({ [N]: page(card('05', 'dec')), [N + 1]: '<h1>GRANDI</h1>' });
-    await scrape();
-    expect(stateProposal()).toBeNull();
-  });
-
-  it('still proposes the move when the current page is gone', async () => {
-    stubPages({ [N + 1]: page(card('16', 'jan')) });
-    const got = await scrape();
-    expect(got).toHaveLength(1);
-    expect(JSON.parse(stateProposal().content).version).toBe(N + 1);
-  });
-
-  it('ignores a failing N+1 probe while N works', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (u) => (u === showUrl(N)
-      ? { ok: true, status: 200, text: async () => page(card('05', 'dec')) }
-      : { ok: false, status: 403, text: async () => '' })));
-    const got = await scrape();
-    expect(got).toHaveLength(1);
-    expect(stateProposal()).toBeNull();
-  });
-
-  it('fails loudly when N redirects to a non-Lönnkrogen page and N+1 is 404', async () => {
-    stubPages({ [N]: '<h1>Scala</h1>' });
+  it('fails loudly when the page is no longer Lönnkrogen', async () => {
+    stubFetch(200, '<h1>Scala</h1>');
     await expect(scrape()).rejects.toThrow(/no longer a Lönnkrogen page/);
   });
 
-  it('fails loudly when neither page exists', async () => {
-    stubPages({});
-    await expect(scrape()).rejects.toThrow(/no longer a Lönnkrogen page/);
+  it('fails on other HTTP errors', async () => {
+    stubFetch(503);
+    await expect(scrape()).rejects.toThrow(/HTTP 503/);
   });
 });

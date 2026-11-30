@@ -26,8 +26,9 @@ import * as staclara from './scrapers/sources/staclara.mjs';
 import * as chicago from './scrapers/sources/chicago.mjs';
 import * as norrport from './scrapers/sources/norrport.mjs';
 import * as arstaliden from './scrapers/sources/arstaliden.mjs';
+import * as scala from './scrapers/sources/scala.mjs';
 
-const SOURCES = [staclara, chicago, norrport, arstaliden];
+const SOURCES = [staclara, chicago, norrport, arstaliden, scala];
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const ONEOFFS_PATH = path.join(DATA_DIR, 'oneoffs.csv');

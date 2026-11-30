@@ -26,6 +26,11 @@
 // refDate: a month more than two months behind refDate's month is next year
 // (a January date seen in December). Past dates are dropped by the runner.
 //
+// Ids are `lonnkrogen-<date>`, not the usual `<venue>-<date>`: the night has
+// been hand-entered under that scheme since before this source existed, and the
+// runner only proposes updates for an id it already knows. Matching it lets the
+// scraper keep those rows current (a moved page URL, a changed time or price).
+//
 // The cards list a start time (doors) only. `end` is required downstream, so
 // it is filled as start + SLOT_HOURS — 21:00 → 01:00, matching the hand-entered
 // rows. A human corrects it on review if a night runs differently.
@@ -60,6 +65,7 @@ export const url = initialVersion ? showUrl(initialVersion) : `${BASE}/forestall
 const VENUE_ID = 'scala';
 const NAME = 'Lönnkrogen';
 const SLOT_HOURS = 4;
+const ID_PREFIX = 'lonnkrogen';
 
 const MONTHS = {
   jan: 1, feb: 2, mar: 3, apr: 4, maj: 5, jun: 6,
@@ -81,14 +87,22 @@ function resolveYear(month, ref) {
   return ref.year;
 }
 
-// "Entré: 100kr / 75kr (student)" -> "100 kr / 75 kr (student)". Empty if absent.
+// "Entré: 100kr / 75kr (student)" -> "100/75 kr (student)", the format the
+// hand-entered rows use. A single price -> "100 kr". Empty if absent.
 // The facts sit in one <p> as <br>-separated lines, so split on <br> and read
 // the line that starts with "Entré:".
+export function normalizePrice(raw) {
+  const s = clean(raw);
+  const two = s.match(/^(\d+)\s*kr\s*\/\s*(\d+)\s*kr\b\s*(.*)$/i);
+  if (two) return clean(`${two[1]}/${two[2]} kr ${two[3]}`);
+  return s.replace(/(\d)\s*kr\b/gi, '$1 kr');
+}
+
 function extractPrice($) {
   for (const p of $('.editor-content p').toArray()) {
     for (const line of ($(p).html() ?? '').split(/<br\s*\/?>/i)) {
       const m = clean(cheerio.load(line).text()).match(/^Entré:\s*(.+)$/i);
-      if (m) return m[1].replace(/(\d)\s*kr\b/gi, '$1 kr').trim();
+      if (m) return normalizePrice(m[1]);
     }
   }
   return '';
@@ -130,7 +144,7 @@ export function parse(html, refDate, pageUrl = url) {
     seen.add(date);
 
     events.push({
-      id: `${VENUE_ID}-${date}`,
+      id: `${ID_PREFIX}-${date}`,
       name: NAME,
       style: 'all',
       venueId: VENUE_ID,

@@ -51,7 +51,12 @@ export function readVersion() {
   return v;
 }
 
-export const url = showUrl(readVersion());
+// Read at import only for the `url` label. A broken state file must not crash
+// the runner before other sources run, so it falls back here and scrape()
+// (inside the runner's per-source try/catch) reports the real error.
+let initialVersion = null;
+try { initialVersion = readVersion(); } catch { /* reported by scrape() */ }
+export const url = initialVersion ? showUrl(initialVersion) : `${BASE}/forestallning/`;
 const VENUE_ID = 'scala';
 const NAME = 'Lönnkrogen';
 const SLOT_HOURS = 4;
@@ -71,7 +76,9 @@ function stockholmToday() {
 }
 
 function resolveYear(month, ref) {
-  return month < ref.month - 2 ? ref.year + 1 : ref.year;
+  if (month < ref.month - 2) return ref.year + 1; // January card seen in December
+  if (month > ref.month + 9) return ref.year - 1; // stale December card seen in January
+  return ref.year;
 }
 
 // "Entré: 100kr / 75kr (student)" -> "100 kr / 75 kr (student)". Empty if absent.
@@ -165,14 +172,21 @@ export async function scrape() {
   const next = current + 1;
 
   const currentHtml = await fetchPage(showUrl(current));
-  const nextHtml = await fetchPage(showUrl(next));
+  const currentIsLive = currentHtml !== null && isShowPage(currentHtml);
+
+  // The N+1 probe is speculative: an unpublished draft (403) or a hiccup on
+  // it must not sink a working scrape of N. Its error only matters when N is
+  // gone too.
+  let nextError = null;
+  const nextHtml = await fetchPage(showUrl(next)).catch((e) => { nextError = e; return null; });
   const nextIsLive = nextHtml !== null && isShowPage(nextHtml);
 
   const events = [];
-  if (currentHtml === null && !nextIsLive) {
-    throw new Error(`${label}: ${showUrl(current)} answers 404 and ${showUrl(next)} doesn't exist yet — find the new page and update ${STATE_REL}`);
+  if (!currentIsLive && !nextIsLive) {
+    if (nextError) throw nextError;
+    throw new Error(`${label}: ${showUrl(current)} is no longer a Lönnkrogen page and ${showUrl(next)} doesn't exist yet — find the new page and update ${STATE_REL}`);
   }
-  if (currentHtml !== null) events.push(...parse(currentHtml, ref, showUrl(current)));
+  if (currentIsLive) events.push(...parse(currentHtml, ref, showUrl(current)));
   if (nextIsLive) {
     events.push(...parse(nextHtml, ref, showUrl(next)));
     proposal = {

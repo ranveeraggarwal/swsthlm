@@ -55,6 +55,14 @@ describe('scala parser', () => {
     expect(parse(html, { year: 2026, month: 12 })[0].date).toBe('2027-01-16');
   });
 
+  it('keeps a stale December card seen in January in the past year', () => {
+    const html = `<div id="datum-biljetter"></div><div class="post-list"><div class="post-list--item">
+      <div class="date"><span class="day">18</span><span class="month">dec</span></div>
+      <div class="meta"><span>21:00</span></div><div class="title"><span>LÖNNKROGEN</span></div>
+    </div></div>`;
+    expect(parse(html, { year: 2027, month: 1 })[0].date).toBe('2026-12-18');
+  });
+
   it('skips cards for other shows', () => {
     const html = `<div id="datum-biljetter"></div><div class="post-list"><div class="post-list--item">
       <div class="date"><span class="day">05</span><span class="month">dec</span></div>
@@ -126,8 +134,22 @@ describe('scala version check', () => {
     expect(JSON.parse(stateProposal().content).version).toBe(N + 1);
   });
 
+  it('ignores a failing N+1 probe while N works', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u) => (u === showUrl(N)
+      ? { ok: true, status: 200, text: async () => page(card('05', 'dec')) }
+      : { ok: false, status: 403, text: async () => '' })));
+    const got = await scrape();
+    expect(got).toHaveLength(1);
+    expect(stateProposal()).toBeNull();
+  });
+
+  it('fails loudly when N redirects to a non-Lönnkrogen page and N+1 is 404', async () => {
+    stubPages({ [N]: '<h1>Scala</h1>' });
+    await expect(scrape()).rejects.toThrow(/no longer a Lönnkrogen page/);
+  });
+
   it('fails loudly when neither page exists', async () => {
     stubPages({});
-    await expect(scrape()).rejects.toThrow(/404/);
+    await expect(scrape()).rejects.toThrow(/no longer a Lönnkrogen page/);
   });
 });

@@ -338,8 +338,9 @@ async function main() {
   const eventChanges = added.length + updated.length;
   const exceptionChanges = addedExceptions.length + updatedExceptions.length;
   const bandChanges = newBandRows.length;
-  // State files are independent of the data gate above, so write them first:
-  // a source move must not wait on a night with new events.
+  // Written before the "no event changes" early return below, so a source
+  // move is proposed even on a night with no new events. (Like everything
+  // else, it is held back if the scrape introduced schema errors above.)
   for (const u of sourceUpdates) {
     if (DRY_RUN) console.log(`[dry-run] would update ${u.path}`);
     else writeFileSync(path.join(process.cwd(), u.path), u.content);

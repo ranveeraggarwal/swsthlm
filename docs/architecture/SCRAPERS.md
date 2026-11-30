@@ -290,6 +290,7 @@ venue registry.
 | **S:ta Clara Bierhaus** | `stockholm.staclara.se/calendar.html` | jazz/blues pub → `'roster'` | Events are `<calendar-entry>` elements under a month `<h2>` header, each with its data as JSON in an inline `<script>` (`date` = "Thu 19", `content` = `BAND 19-22<BR>genre` HTML). The `www.` root moved to a venue picker in Nov 2026. |
 | **Norrport** | `norrport.se/kalender/` | mixed venue → `'roster'` | Grid of `.np-grid-card` divs; date from the booking button's `data-date`; band name from title before `\|` (emoji and trailing `!`/`:` stripped). Cards usually list a start time only, so a missing `end` is filled as start + 3h, the venue's usual slot. Private ("Abonnerat") and closed days have no bookable button and are skipped. |
 | **Årstaliden** | `arstablick.com/Lindyhop.html` | Lindy night → `'all'` | Static `<li>` list; year from page text ("sommaren 2026"); `parse(html, refDate)` for test determinism. |
+| **Scala / Lönnkrogen** | `scalateatern.se/forestallningar/` | swing night at a theatre → `'all'` | Scoped to the one swing show, not the venue: the programme listing is scanned for `/forestallning/lonnkrogen*/` pages (Scala re-creates the page each season, so the slug is discovered; `lonnkrogen-5` is the fallback). Each show page lists `.post-list--item` cards under `#datum-biljetter` with day, short month and doors time; the year is resolved against Stockholm-today (a month more than two behind rolls into next year). Cards have no end time, so `end` is start + 4h (21:00 → 01:00, as the hand-entered rows). `price` comes from the page's "Entré:" line. The page's "Närmast på Scala" widget lists other shows and is ignored. |
 | **Swing Magnifique (band)** | `swingmagnifique.com/gigs` | band gig list → `'all'` | **Hand-entered** — Bandzoogle page structure is complex and fragile; gigs added directly to `oneoffs.csv`. Cross-venue (Georgian House, S:t Eriks Jazzbar). |
 
 None of these expose a usable ICS/iCal feed, so **v1 is HTML parsing**.
@@ -336,7 +337,6 @@ HTML scraper:
 | Sprallen | Facebook |
 | Augustas | Instagram |
 | Vinterviken / Tegels | Facebook |
-| Scala / Lönnkrogen | Facebook |
 | Nomad | Facebook / Instagram |
 | SSS | Facebook |
 

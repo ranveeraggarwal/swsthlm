@@ -5,14 +5,22 @@
 // source is scoped to that one show, not the whole venue — like Årstaliden is
 // scoped to its Lindy page — and declares relevance 'all'.
 //
-// Two steps:
-//   1. The programme listing (/forestallningar/) is scanned for show pages
-//      whose slug starts with "lonnkrogen". Scala re-creates the show page each
-//      season (lonnkrogen-5 today), so the slug is discovered, not hardcoded.
-//      If the listing yields nothing, FALLBACK_URL is tried.
-//   2. Each show page has a "Datum & biljetter" list of `.post-list--item`
-//      cards: day ("05"), month ("dec"), start time ("21:00"), title
-//      ("LÖNNKROGEN"). The page body carries "Entré: 100kr / 75kr (student)".
+// Scala re-creates the show page each season under a numbered slug
+// (/forestallning/lonnkrogen-5/ today). The current number lives in
+// scripts/scrapers/state/scala.json. Every night the source reads that page
+// AND probes the next one up (N+1). Scala answers 404 for a slug that doesn't
+// exist yet. When N+1 turns up as a Lönnkrogen page:
+//   - its dates are proposed like any other (events PR), and
+//   - the source proposes bumping the state file to N+1, which the runner
+//     writes and the workflow opens as its own PR (bot/source-updates). Once
+//     that is merged the source reads N+1 and probes N+2.
+// The bump is a proposal, never applied silently — a human sees the new page
+// and the move in review.
+//
+// Each show page has a "Datum & biljetter" list of `.post-list--item` cards:
+// day ("05"), month ("dec"), start time ("21:00"), title ("LÖNNKROGEN"). The
+// page body carries "Entré: 100kr / 75kr (student)". The page also has a
+// "Närmast på Scala" widget listing other shows; it is ignored.
 //
 // Dates are day + short month only, no year. The year is resolved against
 // refDate: a month more than two months behind refDate's month is next year
@@ -23,14 +31,27 @@
 // rows. A human corrects it on review if a night runs differently.
 
 import * as cheerio from 'cheerio';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const id = 'scala';
 export const label = 'Scala / Lönnkrogen';
-export const url = 'https://www.scalateatern.se/forestallningar/';
 export const relevance = 'all';
 
 const BASE = 'https://www.scalateatern.se';
-const FALLBACK_URL = `${BASE}/forestallning/lonnkrogen-5/`;
+export const showUrl = (n) => `${BASE}/forestallning/lonnkrogen-${n}/`;
+
+const STATE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '../state/scala.json');
+const STATE_REL = 'scripts/scrapers/state/scala.json';
+
+export function readVersion() {
+  const v = JSON.parse(readFileSync(STATE_PATH, 'utf-8')).version;
+  if (!Number.isInteger(v) || v < 1) throw new Error(`${STATE_REL}: version must be a positive integer`);
+  return v;
+}
+
+export const url = showUrl(readVersion());
 const VENUE_ID = 'scala';
 const NAME = 'Lönnkrogen';
 const SLOT_HOURS = 4;
@@ -66,22 +87,15 @@ function extractPrice($) {
   return '';
 }
 
-// Programme listing -> absolute URLs of Lönnkrogen show pages (deduped).
-export function parseListing(html) {
+// Is this a Lönnkrogen show page? Guards against a slug that answers 200 with
+// something else (a redirect to the start page, a different show).
+export function isShowPage(html) {
   const $ = cheerio.load(html);
-  const urls = new Set();
-  $('a[href]').each((_, el) => {
-    const href = $(el).attr('href') ?? '';
-    const abs = href.startsWith('/') ? `${BASE}${href}` : href;
-    if (/^https:\/\/www\.scalateatern\.se\/forestallning\/lonnkrogen[a-z0-9-]*\/?$/i.test(abs)) {
-      urls.add(abs.endsWith('/') ? abs : `${abs}/`);
-    }
-  });
-  return [...urls];
+  return /lönnkrogen/i.test(clean($('h1').text()));
 }
 
 // One show page -> CandidateEvent[].
-export function parse(html, refDate, pageUrl = FALLBACK_URL) {
+export function parse(html, refDate, pageUrl = url) {
   const ref = refDate ?? stockholmToday();
   const $ = cheerio.load(html);
   const price = extractPrice($);
@@ -129,21 +143,47 @@ export function parse(html, refDate, pageUrl = FALLBACK_URL) {
   return events;
 }
 
-async function fetchText(u) {
+// Set by scrape(); read by the runner through stateProposal().
+let proposal = null;
+
+// null, or { path, content, note } — a state-file change for a human to review.
+export function stateProposal() {
+  return proposal;
+}
+
+async function fetchPage(u) {
   const res = await fetch(u, { redirect: 'follow' });
+  if (res.status === 404) return null;
   if (!res.ok) throw new Error(`${label}: HTTP ${res.status} for ${u}`);
   return res.text();
 }
 
 export async function scrape() {
-  let pages = parseListing(await fetchText(url));
-  if (pages.length === 0) pages = [FALLBACK_URL];
-
+  proposal = null;
   const ref = stockholmToday();
-  const results = await Promise.all(pages.map(async (p) => parse(await fetchText(p), ref, p)));
+  const current = readVersion();
+  const next = current + 1;
 
-  // Two show pages listing the same night: keep the first.
+  const currentHtml = await fetchPage(showUrl(current));
+  const nextHtml = await fetchPage(showUrl(next));
+  const nextIsLive = nextHtml !== null && isShowPage(nextHtml);
+
+  const events = [];
+  if (currentHtml === null && !nextIsLive) {
+    throw new Error(`${label}: ${showUrl(current)} answers 404 and ${showUrl(next)} doesn't exist yet — find the new page and update ${STATE_REL}`);
+  }
+  if (currentHtml !== null) events.push(...parse(currentHtml, ref, showUrl(current)));
+  if (nextIsLive) {
+    events.push(...parse(nextHtml, ref, showUrl(next)));
+    proposal = {
+      path: STATE_REL,
+      content: `${JSON.stringify({ version: next }, null, 2)}\n`,
+      note: `Scala has a new Lönnkrogen page: ${showUrl(next)} . Merging this moves the scraper from lonnkrogen-${current} to lonnkrogen-${next}; from then on it also checks lonnkrogen-${next + 1}.`,
+    };
+  }
+
+  // Both pages listing the same night: keep the newer page's card.
   const byDate = new Map();
-  for (const e of results.flat()) if (!byDate.has(e.date)) byDate.set(e.date, e);
-  return [...byDate.values()];
+  for (const e of events) byDate.set(e.date, e);
+  return [...byDate.values()].sort((x, y) => x.date.localeCompare(y.date));
 }

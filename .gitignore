@@ -49,6 +49,7 @@ next-env.d.ts
 
 # scraper / form-sync reports
 new-bands-report.md
+source-updates-report.md
 scrape-report.md
 form-sync-report.md
 mark-ended-report.md

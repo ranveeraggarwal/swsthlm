@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, isShowPage, relevance, scrape, stateProposal, readVersion, showUrl } from './scala.mjs';
+import { parse, normalizePrice, isShowPage, relevance, scrape, stateProposal, readVersion, showUrl } from './scala.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = (f) => readFileSync(path.join(here, '../fixtures', f), 'utf-8');
@@ -30,7 +30,7 @@ describe('scala parser', () => {
 
   it('maps a card to a full candidate', () => {
     expect(events[0]).toEqual({
-      id: 'scala-2026-12-05',
+      id: 'lonnkrogen-2026-12-05',
       name: 'Lönnkrogen',
       style: 'all',
       venueId: 'scala',
@@ -40,7 +40,7 @@ describe('scala parser', () => {
       music: 'live',
       band: 'Lönnkrogen',
       organizer: 'Lönnkrogen',
-      price: '100 kr / 75 kr (student)',
+      price: '100/75 kr (student)',
       url: SHOW_URL,
       description: '',
       status: 'live',
@@ -69,6 +69,11 @@ describe('scala parser', () => {
       <div class="meta"><span>19:00</span></div><div class="title"><span>GRANDI</span></div>
     </div></div>`;
     expect(parse(html, REF)).toEqual([]);
+  });
+
+  it('matches the hand-entered price format', () => {
+    expect(normalizePrice('100kr / 75kr (student)')).toBe('100/75 kr (student)');
+    expect(normalizePrice('120 kr')).toBe('120 kr');
   });
 
   it('leaves price empty when the page has none', () => {

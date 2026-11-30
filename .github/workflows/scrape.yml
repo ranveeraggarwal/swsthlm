@@ -53,16 +53,13 @@ jobs:
           labels: data
           delete-branch: false
 
-      # Separate PR when a source proposes moving to a new page (e.g. Scala's
-      # lonnkrogen-N → N+1). Merging it points the scraper at the new page,
-      # which then also checks the next number up.
-      - name: Open / update source-updates PR
-        uses: peter-evans/create-pull-request@v6
-        with:
-          branch: bot/source-updates
-          base: main
-          add-paths: scripts/scrapers/state/*.json
-          commit-message: 'chore(scrapers): move source to a newer page'
-          title: 'Scraper source moved: review'
-          body-path: source-updates-report.md
-          delete-branch: false
+      # Last, so both PRs above are still opened/updated. A source that declares
+      # alertOnFailure (Scala: its fixed Lönnkrogen page) and failed tonight
+      # turns the run red, which also sends GitHub's failure email.
+      - name: Fail on source alerts
+        if: always()
+        run: |
+          if [ -s scrape-alerts.txt ]; then
+            while IFS= read -r line; do echo "::error::$line"; done < scrape-alerts.txt
+            exit 1
+          fi

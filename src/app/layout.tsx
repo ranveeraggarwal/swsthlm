@@ -8,6 +8,7 @@ import { InstallToast } from '@/components/layout/InstallToast';
 import { LanguagePrompt } from '@/components/layout/LanguagePrompt';
 import { ToastStack } from '@/components/layout/ToastStack';
 import { SkipToContentLink } from '@/components/layout/SkipToContentLink';
+import { Snowfall } from '@/components/layout/Snowfall';
 import { LocaleProvider } from '@/components/providers/LocaleProvider';
 import './globals.css';
 
@@ -70,7 +71,7 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(function(){try{var t=localStorage.getItem('theme');if(t!=='light'&&t!=='dark'){t='light'}document.documentElement.setAttribute('data-theme',t)}catch(e){document.documentElement.setAttribute('data-theme','light')}})()",
+              "(function(){try{var t=localStorage.getItem('theme');var m=0;try{m=Number(new Intl.DateTimeFormat('en-US',{timeZone:'Europe/Stockholm',month:'numeric'}).format(new Date()))}catch(e){m=new Date().getMonth()+1}var w=m===12||m===1||m===2;if(t==='winter'){t=w?'winter':'dark'}else if(t!=='light'&&t!=='dark'){t='light'}document.documentElement.setAttribute('data-theme',t)}catch(e){document.documentElement.setAttribute('data-theme','light')}})()",
           }}
         />
       </head>
@@ -84,6 +85,7 @@ export default function RootLayout({
             </main>
             <Footer />
           </div>
+          <Snowfall />
           <ToastStack>
             <LanguagePrompt />
             <InstallToast />

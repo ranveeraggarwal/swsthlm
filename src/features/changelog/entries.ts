@@ -53,6 +53,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    month: '2026-12',
+    summary: 'Snowfall for the winter season',
+    items: [
+      {
+        title: 'Seasonal winter theme',
+        description:
+          'Through the end of February, the theme button cycles through light, dark, and a snowflake mode that pairs the dark ballroom palette with gentle snowfall settling on event cards.',
+      },
+    ],
+  },
+  {
     month: '2026-11',
     summary: 'Cards, turntables, and a bandstand with a little more swing',
     items: [

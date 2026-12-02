@@ -327,6 +327,7 @@ export interface LocaleBundle {
   theme: {
     switchToLight: string;
     switchToDark: string;
+    switchToWinter: string;
   };
   footer: {
     tagline: string;

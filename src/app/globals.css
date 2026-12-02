@@ -91,7 +91,8 @@
   --transition-physics: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+:root[data-theme='winter'] {
   color-scheme: dark;
 
   /* "The ballroom after midnight": after dark, LIGHT is elevation. The page
@@ -186,6 +187,9 @@
   /* Near-true black: with cards lifted off the floor tonally, the offset
      sticker shadow reads again */
   --shadow-ink: #110b07;
+
+  /* Warm cream-white snow for winter mode */
+  --snow: #ece3d5;
 }
 
 @theme inline {

@@ -150,6 +150,7 @@ export function EventCard({
     <div
       ref={cardRef}
       data-card-id={event.id}
+      data-snow-surface=""
       data-lifted={lifted}
       style={cardStyle}
       onPointerDown={(e) => {

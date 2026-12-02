@@ -201,6 +201,7 @@ export const en = {
   theme: {
     switchToLight: 'Switch to light theme',
     switchToDark: 'Switch to dark theme',
+    switchToWinter: 'Switch to winter theme',
   },
   footer: {
     tagline: 'By dancers, for dancers. Made in Stockholm 🇸🇪 with ❤️.',

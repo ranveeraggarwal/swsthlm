@@ -38,7 +38,10 @@ export function EventPermalink({ event }: { event: SwingEvent }) {
         {bundle.permalink.backToAll}
       </Link>
 
-      <article className="border-2 border-[var(--border-ink)] bg-[var(--surface-container-low)] rounded overflow-hidden">
+      <article
+        data-snow-surface=""
+        className="border-2 border-[var(--border-ink)] bg-[var(--surface-container-low)] rounded overflow-hidden"
+      >
         <div className="p-6 space-y-5">
           <p className="font-sans text-xs font-bold uppercase tracking-widest text-[var(--primary)]">
             {formatEventDate(event.date, locale)}

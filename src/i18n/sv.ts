@@ -228,6 +228,7 @@ export const sv = {
   theme: {
     switchToLight: 'Byt till ljust tema',
     switchToDark: 'Byt till mörkt tema',
+    switchToWinter: 'Byt till vintertema',
   },
   footer: {
     tagline: 'Av dansare, för dansare. Gjord i Stockholm 🇸🇪 med ❤️.',

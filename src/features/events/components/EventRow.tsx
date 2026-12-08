@@ -9,11 +9,12 @@
 // style on one row.
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { ChevronDown, Disc, MapPin, Music, Ticket } from 'lucide-react';
 import { formatCompactDateRange } from '@/lib/date/format';
 import { useLocale } from '@/components/providers/LocaleProvider';
 import { ReportCorrectionButton } from '@/features/corrections/ReportCorrectionButton';
-import { domIdFor, venueMapsUrl, type EventGroup } from '../model/event';
+import { domIdFor, eventPath, venueMapsUrl, type EventGroup } from '../model/event';
 import { musicLines } from '../model/labels';
 import { AddToCalendarButton } from './AddToCalendarButton';
 import { BeginnerChip, NightsChip, PaymentChip, PriceChip, StyleChip, TasterClassChip } from './EventChips';
@@ -40,11 +41,12 @@ export function EventRow({ group }: { group: EventGroup }) {
 
   return (
     <div className="border-b border-[var(--surface-container-highest)] last:border-b-0">
-      <button
-        type="button"
-        onClick={() => setIsExpanded((v) => !v)}
-        aria-expanded={isExpanded}
-        aria-controls={panelId}
+      <div
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest('a, button')) {
+            setIsExpanded((v) => !v);
+          }
+        }}
         className="w-full text-left py-2.5 px-1 hover:bg-[var(--surface-container-low)] transition-colors cursor-pointer"
       >
         <div className="flex items-baseline gap-2">
@@ -52,21 +54,33 @@ export function EventRow({ group }: { group: EventGroup }) {
             {dateLabel}
           </span>
           {/* Title takes the full width on mobile, narrowed on desktop by the date column. */}
-          <span
-            title={event.title}
-            className={`flex-1 min-w-0 font-sans font-semibold text-sm text-[var(--on-surface)] truncate ${event.cancelled ? 'line-through' : ''}`}
-          >
-            {event.title}
-          </span>
+          <div className="flex-1 min-w-0 flex items-baseline">
+            <Link
+              href={eventPath(event)}
+              title={event.title}
+              className={`max-w-full truncate font-sans font-semibold text-sm text-[var(--on-surface)] hover:text-[var(--primary)] hover:underline underline-offset-4 decoration-[var(--outline)] transition-colors ${event.cancelled ? 'line-through' : ''}`}
+            >
+              {event.title}
+            </Link>
+          </div>
           {event.cancelled && (
             <span className="shrink-0 px-2 py-0.5 rounded bg-[var(--error)] text-[var(--on-error)] text-[10px] uppercase font-bold tracking-wider">
               {bundle.card.cancelled}
             </span>
           )}
-          <ChevronDown
-            aria-hidden="true"
-            className={`w-4 h-4 shrink-0 text-[var(--on-surface-variant)] transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-          />
+          <button
+            type="button"
+            onClick={() => setIsExpanded((v) => !v)}
+            aria-expanded={isExpanded}
+            aria-controls={panelId}
+            aria-label={bundle.card.toggleDetails.replace('{title}', event.title)}
+            className="shrink-0 p-1 -m-1 rounded text-[var(--on-surface-variant)] hover:text-[var(--primary)] transition-colors cursor-pointer"
+          >
+            <ChevronDown
+              aria-hidden="true"
+              className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
+            />
+          </button>
         </div>
 
         {/* Secondary line, aligned under the title on desktop. */}
@@ -108,7 +122,7 @@ export function EventRow({ group }: { group: EventGroup }) {
           </span>
           <StyleChip style={event.style} layout="row" />
         </div>
-      </button>
+      </div>
 
       {isExpanded && (
         <div

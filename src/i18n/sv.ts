@@ -27,6 +27,10 @@ export const sv = {
   },
   permalink: {
     backToAll: 'Alla evenemang',
+    endedNotice: 'Det här evenemanget har redan ägt rum.',
+    browseUpcoming: 'Se kommande evenemang',
+    moreDatesHeading: 'Fler kommande datum',
+    moreAtVenueHeading: 'Mer på gång på {venue}',
   },
   a11y: {
     skipToContent: 'Hoppa till innehållet',
@@ -175,6 +179,7 @@ export const sv = {
   card: {
     readMore: 'Läs mer',
     showLess: 'Visa mindre',
+    toggleDetails: 'Visa eller dölj detaljer för {title}',
     cancelled: 'Inställt',
     nights: { one: 'kväll', other: 'kvällar' },
     // The button is uppercase with letter-spacing and shares a row with three

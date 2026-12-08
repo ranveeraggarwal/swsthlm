@@ -12,21 +12,49 @@
 // line and the source button stayed English because the route rendered them
 // on the server.
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Ticket } from 'lucide-react';
+import { ArrowLeft, CalendarDays, MapPin, Ticket } from 'lucide-react';
 import { useLocale } from '@/components/providers/LocaleProvider';
-import { formatEventDate } from '@/lib/date/format';
+import { stockholmNow, type Now } from '@/lib/date/clock';
+import { formatEventDate, formatEventDateShort } from '@/lib/date/format';
 import { ReportCorrectionButton } from '@/features/corrections/ReportCorrectionButton';
 import { AddToCalendarButton } from './AddToCalendarButton';
 import { DanceabilityMeter } from './DanceabilityMeter';
 import { BeginnerChip, StyleChip, TasterClassChip } from './EventChips';
 import { EventFacts } from './EventFacts';
 import { ShareButton } from './ShareButton';
-import type { SwingEvent } from '../model/event';
+import { eventPath, type SwingEvent } from '../model/event';
+import { isPastEvent } from '../model/temporal';
 
-export function EventPermalink({ event }: { event: SwingEvent }) {
+const CLOCK_TICK_MS = 60_000;
+
+interface EventPermalinkProps {
+  event: SwingEvent;
+  moreDates?: SwingEvent[];
+  moreAtVenue?: SwingEvent[];
+  initialNow: Now;
+}
+
+export function EventPermalink({
+  event,
+  moreDates = [],
+  moreAtVenue = [],
+  initialNow,
+}: EventPermalinkProps) {
   const { locale, bundle } = useLocale();
+  const [now, setNow] = useState<Now>(initialNow);
+
+  useEffect(() => {
+    const tick = () => setNow(stockholmNow());
+    tick();
+    const id = setInterval(tick, CLOCK_TICK_MS);
+    return () => clearInterval(id);
+  }, []);
+
+  const ended = isPastEvent(event, now);
+  const upcomingDates = moreDates.filter((item) => !isPastEvent(item, now));
+  const upcomingAtVenue = moreAtVenue.filter((item) => !isPastEvent(item, now));
 
   return (
     <>
@@ -37,6 +65,15 @@ export function EventPermalink({ event }: { event: SwingEvent }) {
         <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
         {bundle.permalink.backToAll}
       </Link>
+
+      {ended && (
+        <div className="mb-4 rounded border border-[var(--outline-variant)] bg-[var(--surface-container)] px-4 py-3 font-sans text-sm text-[var(--on-surface-variant)] flex flex-wrap items-center justify-between gap-2">
+          <span>{bundle.permalink.endedNotice}</span>
+          <Link href="/" className="font-bold text-[var(--primary)] hover:underline">
+            {bundle.permalink.browseUpcoming}
+          </Link>
+        </div>
+      )}
 
       <article
         data-snow-surface=""
@@ -95,6 +132,63 @@ export function EventPermalink({ event }: { event: SwingEvent }) {
         <ShareButton event={event} />
         <ReportCorrectionButton event={event} />
       </div>
+
+      {(upcomingDates.length > 0 || upcomingAtVenue.length > 0) && (
+        <aside className="mt-10 pt-8 border-t border-[var(--surface-container-highest)] space-y-8 font-sans">
+          {upcomingDates.length > 0 && (
+            <section>
+              <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[var(--on-surface-variant)] mb-3">
+                <CalendarDays aria-hidden="true" className="w-3.5 h-3.5 text-[var(--primary)]" />
+                {bundle.permalink.moreDatesHeading}
+              </h2>
+              <ul className="divide-y divide-[var(--surface-container-highest)] border border-[var(--surface-container-highest)] rounded bg-[var(--surface-container-low)]">
+                {upcomingDates.map((item) => (
+                  <li key={item.id}>
+                    <Link
+                      href={eventPath(item)}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm hover:bg-[var(--surface-container)] transition-colors"
+                    >
+                      <span className="font-semibold text-[var(--on-surface)]">
+                        {formatEventDate(item.date, locale)}
+                      </span>
+                      <span className="text-xs font-medium tabular-nums text-[var(--on-surface-variant)]">
+                        {item.start}–{item.end}
+                        {item.band ? ` · ${item.band}` : item.dj ? ` · ${item.dj}` : ''}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {upcomingAtVenue.length > 0 && (
+            <section>
+              <h2 className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[var(--on-surface-variant)] mb-3">
+                <MapPin aria-hidden="true" className="w-3.5 h-3.5 text-[var(--primary)]" />
+                {bundle.permalink.moreAtVenueHeading.replace('{venue}', event.venue)}
+              </h2>
+              <ul className="divide-y divide-[var(--surface-container-highest)] border border-[var(--surface-container-highest)] rounded bg-[var(--surface-container-low)]">
+                {upcomingAtVenue.map((item) => (
+                  <li key={item.id}>
+                    <Link
+                      href={eventPath(item)}
+                      className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm hover:bg-[var(--surface-container)] transition-colors"
+                    >
+                      <span className="font-semibold text-[var(--on-surface)]">
+                        {item.title}
+                      </span>
+                      <span className="text-xs font-medium tabular-nums text-[var(--on-surface-variant)]">
+                        {formatEventDateShort(item.date, locale)} · {item.start}–{item.end}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </aside>
+      )}
     </>
   );
 }

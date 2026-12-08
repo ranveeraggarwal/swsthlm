@@ -8,11 +8,12 @@ the off-site half is a one-time operational checklist for the maintainer.
 
 | Piece | Where | What it does |
 |---|---|---|
-| Sitemap | `src/app/sitemap.ts` → `/sitemap.xml` | Lists home, about, and every event permalink. Regenerated on each deploy. |
+| Sitemap | `src/app/sitemap.ts` → `/sitemap.xml` | Lists home, about, and upcoming event permalinks (ended events are excluded). Regenerated on each deploy. |
 | Robots | `src/app/robots.ts` → `/robots.txt` | Allows all crawlers (including AI crawlers — deliberate, see below) and points to the sitemap. |
-| Canonical URLs | `alternates.canonical` in each page's metadata | Prevents duplicate-content dilution across URL variants. |
-| Structured data | `src/features/events/jsonld.ts` | `WebSite` node + schema.org `DanceEvent` per event, embedded as JSON-LD on the homepage and permalinks. This is what makes Google event rich results and AI answers possible. |
-| Per-page metadata | `metadata` / `generateMetadata` exports | Unique, descriptive `<title>` and `<meta description>` per page. |
+| Canonical URLs & indexing | `alternates.canonical` & `robots` metadata | Prevents duplicate-content dilution across URL variants; marks ended event permalinks `noindex, follow` while keeping them reachable for 30 days. |
+| Internal linking | `EventCard.tsx`, `EventRow.tsx`, `EventPermalink.tsx` | Links every event listing directly to its permalink and cross-links upcoming series dates and same-venue events. |
+| Structured data | `src/features/events/jsonld.ts` | `Organization` + `WebSite` nodes, schema.org `DanceEvent` (with `image` and structured fallback `description`), and `BreadcrumbList` embedded as JSON-LD. |
+| Per-page metadata | `metadata` / `generateMetadata` exports | Unique, descriptive `<title>`, `<meta description>`, and OpenGraph tags per page. |
 | `llms.txt` | `public/llms.txt` | Plain-language site summary for AI crawlers ([llmstxt.org](https://llmstxt.org) convention). |
 
 Keep these in sync: a new page type needs a canonical, a sitemap entry, and

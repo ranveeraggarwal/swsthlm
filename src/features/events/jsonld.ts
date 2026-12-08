@@ -5,8 +5,10 @@
 // so a summer event carries +02:00 and a winter one +01:00 rather than a single
 // hardcoded guess.
 
+import { addDays } from '@/lib/date/calendar';
 import { SITE_URL } from '@/lib/site';
 import { eventUrl, type SwingEvent } from './model/event';
+import { eventSummary } from './model/labels';
 
 const FREE_PRICE = /\b(free|gratis)\b|fri entr[ée]/i;
 
@@ -27,13 +29,7 @@ function toISO(date: string, time: string): string {
 
 function endDateTime(date: string, start: string, end: string): string {
   const overnight = end <= start;
-  if (overnight) {
-    const d = new Date(`${date}T00:00:00`);
-    d.setDate(d.getDate() + 1);
-    const nextDate = d.toISOString().slice(0, 10);
-    return toISO(nextDate, end);
-  }
-  return toISO(date, end);
+  return overnight ? toISO(addDays(date, 1), end) : toISO(date, end);
 }
 
 export function eventToJsonLd(event: SwingEvent): Record<string, unknown> {
@@ -42,6 +38,7 @@ export function eventToJsonLd(event: SwingEvent): Record<string, unknown> {
   const jsonLd: Record<string, unknown> = {
     '@type': 'DanceEvent',
     name: event.title,
+    description: event.body ? event.body.slice(0, 300) : eventSummary(event),
     startDate: toISO(event.date, event.start),
     endDate: endDateTime(event.date, event.start, event.end),
     eventStatus: event.cancelled
@@ -49,6 +46,7 @@ export function eventToJsonLd(event: SwingEvent): Record<string, unknown> {
       : 'https://schema.org/EventScheduled',
     eventAttendanceMode: 'https://schema.org/OfflineEventAttendanceMode',
     url,
+    image: `${url}/opengraph-image`,
     location: {
       '@type': 'Place',
       name: event.venue,
@@ -63,10 +61,6 @@ export function eventToJsonLd(event: SwingEvent): Record<string, unknown> {
 
   if (event.organizer) {
     jsonLd.organizer = { '@type': 'Organization', name: event.organizer };
-  }
-
-  if (event.body) {
-    jsonLd.description = event.body.slice(0, 300);
   }
 
   // An empty price means "unknown" (docs/DATA.md), never "free" — only a price
@@ -96,6 +90,14 @@ export function eventToJsonLd(event: SwingEvent): Record<string, unknown> {
   return jsonLd;
 }
 
+const organizationJsonLd: Record<string, unknown> = {
+  '@type': 'Organization',
+  '@id': `${SITE_URL}/#organization`,
+  name: 'Stockholm Swing',
+  url: SITE_URL,
+  logo: `${SITE_URL}/icons/icon-512x512.png`,
+};
+
 // Site-level entity for the homepage graph. Gives search engines and AI
 // crawlers a machine-readable statement of what the site is, alongside the
 // individual DanceEvent nodes.
@@ -108,6 +110,7 @@ const websiteJsonLd: Record<string, unknown> = {
   description:
     'A free, community-maintained calendar of every swing dance event in Stockholm, Sweden — Lindy Hop, Balboa, Shag, and Blues socials, live-music dances, workshops, and jams.',
   inLanguage: 'en',
+  publisher: { '@id': `${SITE_URL}/#organization` },
 };
 
 export function eventsJsonLd(events: SwingEvent[]): string {
@@ -115,7 +118,7 @@ export function eventsJsonLd(events: SwingEvent[]): string {
 
   return JSON.stringify({
     '@context': 'https://schema.org',
-    '@graph': [websiteJsonLd, ...items],
+    '@graph': [organizationJsonLd, websiteJsonLd, ...items],
   });
 }
 
@@ -123,5 +126,23 @@ export function singleEventJsonLd(event: SwingEvent): string {
   return JSON.stringify({
     '@context': 'https://schema.org',
     ...eventToJsonLd(event),
+  });
+}
+
+export interface BreadcrumbItem {
+  name: string;
+  url: string;
+}
+
+export function breadcrumbJsonLd(items: ReadonlyArray<BreadcrumbItem>): string {
+  return JSON.stringify({
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: items.map((item, index) => ({
+      '@type': 'ListItem',
+      position: index + 1,
+      name: item.name,
+      item: item.url,
+    })),
   });
 }

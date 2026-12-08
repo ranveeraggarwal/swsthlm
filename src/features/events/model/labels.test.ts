@@ -5,6 +5,7 @@ import {
   cardLiftTilt,
   danceabilityLabel,
   danceabilityTone,
+  eventSummary,
   formatPriceLine,
   isFreePrice,
   musicBadgeLabel,
@@ -138,5 +139,41 @@ describe('card print & whimsy helpers', () => {
     expect(Math.abs(tilt)).toBeGreaterThan(0);
     expect(Math.abs(tilt)).toBeLessThanOrEqual(1);
     expect(cardLiftTilt('danshuset-2026-08:2026-08-28')).toBe(tilt);
+  });
+});
+
+describe('eventSummary', () => {
+  const base = {
+    id: 'test:2026-12-10',
+    sourceId: 'test',
+    sourceType: 'oneoff' as const,
+    title: 'Thursday Swing',
+    date: '2026-12-10',
+    start: '19:00',
+    end: '22:00',
+    cancelled: false,
+    venue: 'Chicago Swing Dance Studio',
+    address: 'Hornsgatan 75',
+    neighborhood: 'Söder',
+    style: 'lindy-hop' as const,
+    music: 'dj' as const,
+    organizer: 'Chicago',
+    body: '',
+  };
+
+  it('summarises style, music, venue, neighborhood, and beginner class', () => {
+    expect(
+      eventSummary({ ...base, music: 'live', band: 'Swing Quartet', beginnerClass: '18:30' }),
+    ).toBe(
+      'Lindy Hop with live music by Swing Quartet at Chicago Swing Dance Studio (Söder), Stockholm. Beginner class 18:30.',
+    );
+  });
+
+  it('handles DJ-only events without neighborhood and with taster class', () => {
+    expect(
+      eventSummary({ ...base, neighborhood: undefined, tasterClass: '18:15' }),
+    ).toBe(
+      'Lindy Hop with a DJ set at Chicago Swing Dance Studio, Stockholm. Taster class 18:15.',
+    );
   });
 });

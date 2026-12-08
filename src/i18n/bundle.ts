@@ -87,6 +87,11 @@ export interface LocaleBundle {
   /** The single-event page's own chrome. */
   permalink: {
     backToAll: string;
+    endedNotice: string;
+    browseUpcoming: string;
+    moreDatesHeading: string;
+    /** Takes `{venue}`. */
+    moreAtVenueHeading: string;
   };
   /** Strings for assistive tech that aren't part of the visible chrome above. */
   a11y: {
@@ -265,6 +270,8 @@ export interface LocaleBundle {
   card: {
     readMore: string;
     showLess: string;
+    /** Accessible label for the compact row's expand/collapse button. Takes `{title}`. */
+    toggleDetails: string;
     cancelled: string;
     /** "3 nights" — only ever rendered for a merged multi-night run, so `one`
      *  is unreachable today. It's here anyway: the guard lives in a component

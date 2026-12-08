@@ -22,11 +22,12 @@
 // which would drag descendant text below WCAG AA contrast.
 
 import React, { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { Ticket } from 'lucide-react';
 import type { Music } from '@/lib/data/types';
 import type { Now } from '@/lib/date/clock';
 import { ReportCorrectionButton } from '@/features/corrections/ReportCorrectionButton';
-import { domIdFor, type EventGroup } from '../model/event';
+import { domIdFor, eventPath, type EventGroup } from '../model/event';
 import {
   beginnerEyebrowLabel,
   cardLiftTilt,
@@ -242,7 +243,12 @@ export function EventCard({
             event.cancelled ? 'line-through' : ''
           }`}
         >
-          {event.title}
+          <Link
+            href={eventPath(event)}
+            className="hover:text-[var(--primary)] hover:underline underline-offset-4 decoration-[var(--outline)] transition-colors"
+          >
+            {event.title}
+          </Link>
         </h3>
 
         {/* Flowing Playbill subline: price · named performer */}

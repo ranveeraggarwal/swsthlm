@@ -44,6 +44,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     siteName: 'Stockholm Swing',
+    url: SITE_URL,
     locale: 'en',
     type: 'website',
   },

@@ -267,3 +267,41 @@ const LIFT_TILTS = [-0.75, -0.5, 0.5, 0.75] as const;
 export function cardLiftTilt(id: string): number {
   return LIFT_TILTS[hashOf(id) % LIFT_TILTS.length];
 }
+
+/**
+ * Concise English summary built from structured event fields. Used when an
+ * event has no organizer prose so JSON-LD and meta descriptions always carry
+ * style, music, venue, neighborhood, and class info.
+ */
+export function eventSummary(event: SwingEvent): string {
+  const style = styleLabel(event.style);
+
+  let musicClause: string;
+  if (event.band && event.dj) {
+    musicClause = `with live music by ${event.band} and ${event.dj}`;
+  } else if (event.band) {
+    musicClause = `with live music by ${event.band}`;
+  } else if (event.dj) {
+    musicClause = `with ${event.dj}`;
+  } else if (event.music === 'live') {
+    musicClause = 'with live music';
+  } else if (event.music === 'dj') {
+    musicClause = 'with a DJ set';
+  } else {
+    musicClause = 'with live music & DJ set';
+  }
+
+  const place = event.neighborhood
+    ? `${event.venue} (${event.neighborhood}), Stockholm`
+    : `${event.venue}, Stockholm`;
+
+  const sentences = [`${style} ${musicClause} at ${place}.`];
+
+  if (event.beginnerClass) {
+    sentences.push(`${beginnerClassLabel(event.beginnerClass)}.`);
+  } else if (event.tasterClass) {
+    sentences.push(`${tasterClassLabel(event.tasterClass)}.`);
+  }
+
+  return sentences.join(' ');
+}

@@ -54,8 +54,13 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     month: '2026-12',
-    summary: 'Snowfall for the winter season',
+    summary: 'Snowfall and connected event pages',
     items: [
+      {
+        title: 'Clickable event pages with upcoming dates and venue links',
+        description:
+          'Every event title on the calendar now links straight to its dedicated page, where you can also jump to other upcoming dates in the series or more dances at the same venue.',
+      },
       {
         title: 'Seasonal winter theme',
         description:

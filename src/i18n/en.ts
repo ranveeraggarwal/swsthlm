@@ -26,6 +26,10 @@ export const en = {
   },
   permalink: {
     backToAll: 'All events',
+    endedNotice: 'This event has already ended.',
+    browseUpcoming: 'Browse upcoming events',
+    moreDatesHeading: 'More upcoming dates',
+    moreAtVenueHeading: 'More upcoming at {venue}',
   },
   a11y: {
     skipToContent: 'Skip to content',
@@ -155,6 +159,7 @@ export const en = {
   card: {
     readMore: 'Read more',
     showLess: 'Show less',
+    toggleDetails: 'Toggle details for {title}',
     cancelled: 'Cancelled',
     nights: { one: 'night', other: 'nights' },
     source: 'Source',

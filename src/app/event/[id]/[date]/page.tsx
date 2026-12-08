@@ -9,11 +9,16 @@
 
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
+import { stockholmNow } from '@/lib/date/clock';
 import { formatEventDate } from '@/lib/date/format';
+import { SITE_URL } from '@/lib/site';
 import { EventPermalink } from '@/features/events/components/EventPermalink';
-import { singleEventJsonLd } from '@/features/events/jsonld';
-import { getPermalinkEvents } from '@/features/events/loader';
-import type { SwingEvent } from '@/features/events/model/event';
+import { breadcrumbJsonLd, singleEventJsonLd } from '@/features/events/jsonld';
+import { getEvents, getPermalinkEvents } from '@/features/events/loader';
+import { eventUrl, type SwingEvent } from '@/features/events/model/event';
+import { eventSummary } from '@/features/events/model/labels';
+import { findRelatedEvents } from '@/features/events/model/related';
+import { isPastEvent } from '@/features/events/model/temporal';
 
 export const dynamicParams = false;
 
@@ -37,20 +42,27 @@ export async function generateMetadata({
   const event = await findEvent(id, date);
   if (!event) return {};
 
-  const title = `${event.title} — ${formatEventDate(event.date)} at ${event.venue}`;
-  const description = [
-    `${event.start}–${event.end}`,
-    event.price ?? null,
-    event.body ? event.body.slice(0, 140) : null,
-  ]
+  const ogTitle = `${event.title} — ${formatEventDate(event.date)} at ${event.venue}`;
+  const title = `${ogTitle} | Stockholm Swing`;
+  const summary = event.body ? event.body.slice(0, 140) : eventSummary(event);
+  const description = [`${event.start}–${event.end}`, event.price ?? null, summary]
     .filter(Boolean)
     .join(' · ');
+  const ended = isPastEvent(event, stockholmNow());
 
   return {
     title,
     description,
     alternates: { canonical: `/event/${id}/${date}` },
-    openGraph: { title, description, url: `/event/${id}/${date}`, type: 'website' },
+    ...(ended ? { robots: { index: false, follow: true } } : {}),
+    openGraph: {
+      title: ogTitle,
+      description,
+      url: `/event/${id}/${date}`,
+      siteName: 'Stockholm Swing',
+      locale: 'en',
+      type: 'website',
+    },
   };
 }
 
@@ -63,13 +75,30 @@ export default async function EventPage({
   const event = await findEvent(id, date);
   if (!event) notFound();
 
+  const now = stockholmNow();
+  const upcomingEvents = await getEvents();
+  const { moreDates, moreAtVenue } = findRelatedEvents(event, upcomingEvents, now);
+  const breadcrumb = breadcrumbJsonLd([
+    { name: 'Stockholm Swing', url: SITE_URL },
+    { name: event.title, url: eventUrl(event) },
+  ]);
+
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 w-full">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: singleEventJsonLd(event) }}
       />
-      <EventPermalink event={event} />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: breadcrumb }}
+      />
+      <EventPermalink
+        event={event}
+        moreDates={moreDates}
+        moreAtVenue={moreAtVenue}
+        initialNow={now}
+      />
     </div>
   );
 }

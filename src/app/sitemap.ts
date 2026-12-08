@@ -1,17 +1,17 @@
 import type { MetadataRoute } from 'next';
-import { getPermalinkEvents } from '@/features/events/loader';
+import { getEvents } from '@/features/events/loader';
 import { eventUrl } from '@/features/events/model/event';
 import { SITE_URL } from '@/lib/site';
 
-// Lists the two static pages plus every pre-rendered event permalink (same
-// set as generateStaticParams in the event route). Rebuilt on every deploy,
-// so lastModified uses the data-directory timestamp baked in by next.config.
+// Lists the two static pages plus upcoming event permalinks (ended events stay
+// reachable for 30 days via generateStaticParams so shared links don't 404,
+// but are omitted here and marked noindex so crawlers focus on live listings).
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const dataUpdatedAt = process.env.NEXT_PUBLIC_DATA_UPDATED_AT
     ? new Date(process.env.NEXT_PUBLIC_DATA_UPDATED_AT)
     : new Date();
 
-  const events = await getPermalinkEvents();
+  const events = await getEvents();
 
   return [
     {
@@ -22,6 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     },
     {
       url: `${SITE_URL}/about`,
+      lastModified: dataUpdatedAt,
       changeFrequency: 'monthly',
       priority: 0.5,
     },

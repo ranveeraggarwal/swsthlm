@@ -1,2 +1,5 @@
 # All files require review from the repo owner
 * @ranveeraggarwal
+
+# Leave /data/ unowned so @ranveeraggarwal and @hbjarre can merge data-only PRs without approval
+/data/

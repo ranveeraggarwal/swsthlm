@@ -1,105 +1,178 @@
-// Source: Chicago Swing Dance Studio events (chicago75.se/evenemang).
+// Source: Chicago Swing Dance Studio events (chicago75.se/pa-gang).
 //
-// The listing page is a CMS slider that shows upcoming events with titles and
-// dates ("Onsdag 17/6") but no times. Times live on individual event pages,
-// in the meta description: "Mellan 19:00 – 23:00 är vi stolta att presentera…"
+// The /pa-gang page has two separate schedules:
+//   - `[data-kalendarium]` ("Kalendarium") mixes studio courses (`k-*` rows)
+//     with upcoming events — ignored so weekly classes never enter the feed.
+//   - `#evenemang` (`[data-event-list]`) holds `<a data-card>` tiles for
+//     events (Danskväll, Konsert, Workshop), each linking to `/evenemang/<slug>`
+//     with a `data-when` / `data-start` timestamp.
 //
-// Each event page also carries a labelled facts panel (Datum / Tid / Pris) and
-// a rich-text blurb. Price and description are read from there — they are
-// published as structured fields, so per the project's first principle they
-// belong in their columns rather than being left for a human to retype.
+// Individual event pages publish Schema.org `Event` JSON-LD (UTC `startDate`
+// and `endDate` converted to Europe/Stockholm local date/time), an `<p class="overrad">`
+// category line (`Danskväll`, `Konsert`, or `Workshop`), `<h1>` title, `<div class="desc">`
+// rich-text blurb, and a sidebar facts panel (`Datum`, `Tid`, `Pris`).
 //
-// Architecture: scrape() fetches the listing to discover event page URLs, then
-// fetches each event page; parse() operates on a single event page so the
-// fixture test can verify all field extraction without network.
+// Studio courses and standalone classes/workshops published under `#evenemang`
+// are dropped by `mergeSameNight`; only an immediate pre-event taster class
+// (ending within 60 minutes of a single main event on the same night) is folded
+// into the main event as `taster_class`.
 //
-// Chicago is a swing-dedicated venue → relevance: 'all', keep everything.
+// Chicago is a swing-dedicated venue → relevance: 'all', keep every dance event.
 
 import * as cheerio from 'cheerio';
 
 export const id = 'chicago';
 export const label = 'Chicago Swing Dance Studio';
-export const url = 'https://www.chicago75.se/evenemang';
+export const url = 'https://chicago75.se/pa-gang';
 export const relevance = 'all';
 
 const VENUE_ID = 'chicago';
 const ORGANIZER = 'Chicago Swing Dance Studio';
-const BASE = 'https://www.chicago75.se';
+const BASE = 'https://chicago75.se';
 
 const pad = (n) => String(n).padStart(2, '0');
 
-// Extract publication year + month from the Webflow "Last Published" HTML comment.
-// All pages embed this: "<!-- Last Published: Mon Jun 01 2026 13:14:01 GMT+0000 -->"
-// Using this makes date resolution deterministic on the same HTML, so fixture
-// tests don't depend on when they run.
-function publishedAt(html) {
-  const m = html.match(/Last Published:\s*\w+\s+\w+\s+\d{1,2}\s+(\d{4})/);
-  if (m) {
-    // Re-parse the full date string to get the month too.
-    const dm = html.match(/Last Published:\s*(\w+ \w+ \d{1,2} \d{4})/);
-    if (dm) {
-      const d = new Date(dm[1]);
-      if (!isNaN(d)) return { year: d.getFullYear(), month: d.getMonth() + 1 };
-    }
-    return { year: Number(m[1]), month: 1 };
-  }
-  const now = new Date();
-  return { year: now.getFullYear(), month: now.getMonth() + 1 };
+const STHLM_DATE = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Europe/Stockholm',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+// hourCycle: 'h23' keeps midnight as "00:00" rather than "24:00".
+const STHLM_TIME = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Stockholm',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function stockholmToday() {
+  return STHLM_DATE.format(new Date());
 }
 
-// "13/6" + { year:2026, month:6 } → "2026-06-13".
-// If the event month is before the published month, the event is next year.
-function resolveDate(str, pub) {
-  const m = str.match(/(\d{1,2})\/(\d{1,2})/);
+function isoToStockholm(iso) {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return { date: STHLM_DATE.format(d), time: STHLM_TIME.format(d) };
+}
+
+function extractJsonLdEvent($) {
+  const isEventNode = (node) => {
+    if (!node || typeof node !== 'object') return false;
+    const t = node['@type'];
+    const types = Array.isArray(t) ? t : [t];
+    return types.some((v) => typeof v === 'string' && v.endsWith('Event'));
+  };
+  const collect = (node) => {
+    if (!node) return [];
+    if (Array.isArray(node)) return node.flatMap(collect);
+    if (typeof node === 'object') {
+      if (Array.isArray(node['@graph'])) return [node, ...node['@graph'].flatMap(collect)];
+      return [node];
+    }
+    return [];
+  };
+  for (const el of $('script[type="application/ld+json"]').toArray()) {
+    try {
+      const parsed = JSON.parse($(el).html() ?? '');
+      const match = collect(parsed).find(isEventNode);
+      if (match) return match;
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  }
+  return null;
+}
+
+const SWEDISH_MONTHS = {
+  januari: 1,
+  februari: 2,
+  mars: 3,
+  april: 4,
+  maj: 5,
+  juni: 6,
+  juli: 7,
+  augusti: 8,
+  september: 9,
+  oktober: 10,
+  november: 11,
+  december: 12,
+};
+
+// "lördag 12 december 2026" → "2026-12-12"
+function parseSwedishDate(str) {
+  const m = (str ?? '').match(/\b(\d{1,2})\s+([a-zåäö]+)\s+(\d{4})\b/i);
   if (!m) return null;
   const day = Number(m[1]);
-  const month = Number(m[2]);
-  const year = month >= pub.month ? pub.year : pub.year + 1;
+  const month = SWEDISH_MONTHS[m[2].toLowerCase()];
+  const year = Number(m[3]);
+  if (!month || day < 1 || day > 31) return null;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (d.getUTCFullYear() !== year || d.getUTCMonth() !== month - 1 || d.getUTCDate() !== day) {
+    return null;
+  }
   return `${year}-${pad(month)}-${pad(day)}`;
 }
 
-// "Mellan 19:00 – 23:00 är vi stolta att presentera…" → { start, end }
-function parseMetaTime(content) {
-  const m = (content ?? '').match(/Mellan\s+(\d{2}:\d{2})\s*[–\-]\s*(\d{2}:\d{2})/);
+// "20:00–23:00" → { start: '20:00', end: '23:00' }
+function parseTimeRange(str) {
+  const m = (str ?? '').match(/\b(\d{1,2}):(\d{2})\s*[–\-]\s*(\d{1,2}):(\d{2})\b/);
   if (!m) return null;
-  return { start: m[1], end: m[2] };
+  const sh = Number(m[1]);
+  const sm = Number(m[2]);
+  let eh = Number(m[3]);
+  const em = Number(m[4]);
+  if (eh === 24 && em === 0) eh = 0;
+  if (sh > 23 || sm > 59 || eh > 23 || em > 59) return null;
+  return { start: `${pad(sh)}:${pad(sm)}`, end: `${pad(eh)}:${pad(em)}` };
 }
 
-// Webflow pads rich text with invisible filler characters. Strip those and
-// collapse whitespace so a blurb round-trips through CSV as one clean line.
+// Strip invisible filler characters and collapse whitespace so prose round-trips
+// through CSV as one clean line.
 const INVISIBLE = /[\u200b\u200c\u200d\u2060\ufeff\u00a0]/g;
 const clean = (s) => (s ?? '').replace(INVISIBLE, ' ').replace(/\s+/g, ' ').trim();
 
 // DATA.md description hygiene: the structured date is the date, so a stray
 // "Lördag 13/6" in the prose gets stripped rather than shipped.
 const DATE_IN_PROSE =
-  /\s*\b(?:(?:mån|tis|ons|tors|fre|lör|sön)dagen?\s+)?\d{1,2}\/\d{1,2}(?:\s+\d{4})?\b/gi;
+  /\s*\b(?:(?:mån|tis|ons|tors|fre|lör|sön)dag(?:en)?\s+)?\d{1,2}\/\d{1,2}(?:\s+\d{4})?\b/gi;
 
-// The event template renders a small facts panel of label/value pairs:
-// "Datum" / "Lördag 13/6", "Tid" / "20:00 – 23:00", "Pris" / "200 kr (150 kr
-// för rabatterade)". Labels are matched on their own text, not on the
-// Webflow-generated class name, which is not stable across template edits.
-function factValue($, label) {
-  const cell = $('div')
+// The event template renders a facts panel of label/value pairs:
+// <p>Datum</p><p>lördag 12 december 2026</p>, <p>Tid</p><p>20:00–23:00</p>,
+// <p>Pris</p><p>150 kr (100 kr för rabatterade)</p>.
+function factValue($, fieldLabel) {
+  const cell = $('p, div, dt')
     .filter((_, el) => {
       const $el = $(el);
-      return $el.children().length === 0 && $el.text().trim() === label;
+      return $el.children().length === 0 && $el.text().trim() === fieldLabel;
     })
     .first();
   return clean(cell.next().text());
 }
 
+// "Har varit · Danskväll · lördag 12 december 2026" → "Danskväll"
+// "Konsert · lör 19 dec" → "Konsert"
+function parseCategory($) {
+  const text = clean($('p.overrad').first().text());
+  if (!text) return '';
+  const parts = text.split('·').map((s) => s.trim()).filter(Boolean);
+  if (parts.length && /^har varit$/i.test(parts[0])) parts.shift();
+  return parts.length >= 2 ? parts[0] : '';
+}
+
 // Some blurbs publish the DJ as a line of its own: "DJ: Andreas Ohlsson". That
 // is a structured fact, so it goes in `dj` and comes out of the prose (DATA.md:
-// DJ/band are never written in prose). "DJ: TBA" is an unknown, not a name.
+// DJ/band are never written in prose). "DJ: TBA" (and "CLW - TBA") is unknown.
 const DJ_LINE = /^DJs?\s*:\s*(.*)$/i;
-const DJ_UNKNOWN = /^(?:tba|tbc|t\.b\.a\.?)?$/i;
+const UNKNOWN = /^(?:tba|tbc|t\.b\.a\.?)?$/i;
 
 // Prose that says the night is DJ-played, for pages whose title doesn't:
 // "up-tempo DJ music for fast dancing", "Elevdanserna är DJ-kvällar".
 const DJ_PROSE = /\bDJ[\s-]?(?:music\b|musik\b|kväll)/i;
 
-// The rich-text body is the organizer's blurb. Two pieces of chrome come off:
+// The `.desc` body is the organizer's blurb. Two pieces of chrome come off:
 // a leading line repeating the event title, and the studio sign-off that
 // closes every post.
 //
@@ -110,7 +183,7 @@ const DJ_PROSE = /\bDJ[\s-]?(?:music\b|musik\b|kväll)/i;
 // Besides the prose, the blurb is read for who is playing: `dj` from a
 // "DJ: …" line, and `djNight` when it says the night is DJ-played at all.
 function parseBody($, name) {
-  const $body = $('.w-richtext').first();
+  const $body = $('.desc').first();
   if (!$body.length) return { description: '', dj: undefined, djNight: false };
 
   $body.find('br').replaceWith('\n');
@@ -137,7 +210,7 @@ function parseBody($, name) {
 
   return {
     description,
-    dj: djName && !DJ_UNKNOWN.test(djName) ? djName : undefined,
+    dj: djName && !UNKNOWN.test(djName) ? djName : undefined,
     djNight: djName !== undefined || lines.some((line) => DJ_PROSE.test(line)),
   };
 }
@@ -151,24 +224,31 @@ const ZINKENS = /\bZinken['’]?s Rhythm Club\b/i;
  */
 export function parse(html) {
   const $ = cheerio.load(html);
+  const ld = extractJsonLdEvent($);
 
-  const name = $('h1.heading-style-h2').first().text().trim();
+  const name = clean($('h1').first().text()) || clean(ld?.name);
   if (!name) return [];
 
-  const metaDesc = $('meta[name="description"]').attr('content') ?? '';
-  const time = parseMetaTime(metaDesc);
-  if (!time) return [];
+  const startInfo = isoToStockholm(ld?.startDate);
+  const endInfo = isoToStockholm(ld?.endDate);
+  const factTime = parseTimeRange(factValue($, 'Tid'));
+  const date = startInfo?.date || parseSwedishDate(factValue($, 'Datum'));
+  const start = startInfo?.time || factTime?.start;
+  const end = endInfo?.time || factTime?.end;
+  if (!date || !start || !end) return [];
 
-  const dateRaw = $('.blogpost5_meta-wrapper .text-weight-semibold').first().text().trim()
-    || $('title').text().trim();
-  const pub = publishedAt(html);
-  const date = resolveDate(dateRaw, pub);
-  if (!date) return [];
+  const rawUrl = $('link[rel="canonical"]').attr('href')?.trim()
+    || $('meta[property="og:url"]').attr('content')?.trim()
+    || ld?.url
+    || url;
+  let eventUrl = url;
+  try {
+    eventUrl = new URL(rawUrl, BASE).href;
+  } catch {
+    eventUrl = url;
+  }
 
-  // Build the canonical event URL from Webflow's item slug attribute.
-  const slug = $('html').attr('data-wf-item-slug');
-  const eventUrl = slug ? `${BASE}/evenemang/${slug}` : url;
-
+  const category = parseCategory($);
   const body = parseBody($, name);
 
   // "DJs The Hot Shots" → music:'dj', dj:'The Hot Shots'
@@ -184,11 +264,12 @@ export function parse(html) {
 
   // "Chicago Live Wednesdays - Hällgren's Lucky Quartet" → band:"Hällgren's Lucky Quartet"
   const isLiveWednesdays = music === 'live' && /^Chicago Live Wednesdays\b/.test(name);
-  const bandMatch = isLiveWednesdays ? /^Chicago Live Wednesdays\s*-\s*(.+)$/.exec(name) : null;
-  const band = bandMatch?.[1].trim();
+  const bandMatch = isLiveWednesdays ? /^Chicago Live Wednesdays\s*[-–]\s*(.+)$/.exec(name) : null;
+  const rawBand = bandMatch?.[1].trim();
+  const band = rawBand && !UNKNOWN.test(rawBand) ? rawBand : undefined;
 
   // Chicago Live Wednesdays always runs a beginner drop-in at the door, same time as doors.
-  const beginnerClass = isLiveWednesdays ? time.start : undefined;
+  const beginnerClass = isLiveWednesdays ? start : undefined;
 
   // Zinken's Rhythm Club is Chicago's balboa night, every edition (Thursdays,
   // "Saturday Edition"): the blurb welcomes all dances, but it's built for the
@@ -198,11 +279,12 @@ export function parse(html) {
   return [{
     id: `${VENUE_ID}-${date}`,
     name,
+    ...(category ? { category } : {}),
     style,
     venueId: VENUE_ID,
     date,
-    start: time.start,
-    end: time.end,
+    start,
+    end,
     music,
     dj,
     band,
@@ -215,9 +297,46 @@ export function parse(html) {
   }];
 }
 
-// A class page rather than a dance night: "Lindy Hop Musicality Class with
-// Live Music", "Balboa workshop", "Prova-på-klass".
-const CLASS_TITLE = /\b(?:class|klass|kurs|workshop|taster|prova[- ]?på)\b/i;
+/**
+ * Extract `/evenemang/...` paths from the `#evenemang` listing (`[data-event-list]`).
+ * Pure — no network. Ignores `[data-kalendarium]` (which mixes weekly studio courses)
+ * and `/kursutbud` / `/danskurser` links. When `today` (YYYY-MM-DD) is given,
+ * cards dated strictly before `today` are skipped to avoid fetching past pages.
+ */
+export function parseListing(html, { today } = {}) {
+  const $ = cheerio.load(html);
+  const paths = new Set();
+
+  $('[data-event-list] a[data-card]').each((_, el) => {
+    const $el = $(el);
+    const href = ($el.attr('href') ?? '').trim();
+    if (!href.startsWith('/evenemang/') || href.length <= '/evenemang/'.length) return;
+    if (today) {
+      const rawWhen = ($el.find('[data-when]').attr('data-when') ?? '').trim();
+      const when = /^\d{4}-\d{2}-\d{2}$/.test(rawWhen)
+        ? rawWhen
+        : isoToStockholm($el.attr('data-start'))?.date;
+      if (when && when < today) return;
+    }
+    paths.add(href);
+  });
+
+  return [...paths];
+}
+
+// A class/course/workshop page rather than a dance night.
+const CLASS_CATEGORY = /^(?:workshop|kurs|klass)$/i;
+const CLASS_TITLE =
+  /(?<!\p{L})(?:class(?:es)?|course(?:s)?|workshop(?:s)?|taster|prova[- ]?på)(?!\p{L})|(?:kurs(?:er)?|klass(?:er)?)(?!\p{L})/iu;
+const MULTI_WEEK = /(?<!\p{L})\d+[- ]?(?:weeks?(?!\p{L})|veck(?:a|or|ors))/iu;
+
+function isClassEvent(e) {
+  if (e.category) {
+    if (CLASS_CATEGORY.test(e.category)) return true;
+    if (/^danskväll$/i.test(e.category)) return false;
+  }
+  return CLASS_TITLE.test(e.name);
+}
 
 // How close a class has to end before the main event starts to count as its
 // taster ("starting in immediate connection to the class"). A course that
@@ -230,18 +349,19 @@ const minutes = (hhmm) => {
 };
 
 /**
- * Fold a taster class into the main event on the same night. Pure.
+ * Drop studio courses/classes and fold an immediate pre-event taster into the
+ * main event on the same night. Pure.
  *
- * Chicago publishes a taster (e.g. a musicality class before a jam) as its own
- * event page on the same date as the main event. The scraper's ids are
- * `<venue>-<date>`, so without this both pages claim the same row and whichever
- * is processed last overwrites the other — the taster replaced the jam.
+ * Chicago publishes workshops, multi-week courses, open-house drop-in classes,
+ * and pre-event tasters under `#evenemang`. Standalone classes and non-taster
+ * courses (or overlapping open houses) are excluded completely. When a single
+ * main event is immediately preceded by one non-multi-week taster class
+ * (gap <= 60 min), the taster is folded into the main event as `tasterClass`
+ * with its earlier start, price, and blurb.
  *
- * The site models this as one event with a `taster_class` time (DATA.md), so
- * the main event is preferred for everything that identifies the night (name,
- * url, band, end); the taster contributes the earlier start, its own start as
- * `taster_class`, its price alongside the main one, and its blurb as a second
- * paragraph (who teaches it and what it covers belong in the description).
+ * When multiple main events share a date (e.g. an afternoon show and an
+ * evening dance night), `Danskväll` is placed before `Konsert`/other so the
+ * social dance wins `chicago-<date>`.
  */
 export function mergeSameNight(events) {
   const byDate = new Map();
@@ -252,33 +372,45 @@ export function mergeSameNight(events) {
 
   const out = [];
   for (const group of byDate.values()) {
-    const classes = group.filter((e) => CLASS_TITLE.test(e.name));
-    const mains = group.filter((e) => !CLASS_TITLE.test(e.name));
-    if (mains.length !== 1 || classes.length !== 1) {
-      out.push(...group);
-      continue;
-    }
-    const [main] = mains;
-    const [taster] = classes;
-    const gap = minutes(main.start) - minutes(taster.end);
-    if (gap < 0 || gap > TASTER_GAP_MIN) {
-      out.push(...group);
-      continue;
-    }
+    const classes = group.filter(isClassEvent);
+    const mains = group.filter((e) => !isClassEvent(e));
+    if (mains.length === 0) continue;
 
-    const price = [main.price, taster.price && `taster class: ${taster.price}`]
-      .filter(Boolean)
-      .join('; ');
-    const tasterBlurb = [taster.name, taster.description].filter(Boolean).join('\\n');
-    const description = [main.description, tasterBlurb].filter(Boolean).join('\\n\\n');
-
-    out.push({
-      ...main,
-      start: taster.start,
-      tasterClass: taster.start,
-      price,
-      description,
+    mains.sort((a, b) => {
+      const aDance = /^danskväll$/i.test(a.category ?? '') ? 0 : 1;
+      const bDance = /^danskväll$/i.test(b.category ?? '') ? 0 : 1;
+      return aDance - bDance;
     });
+
+    if (mains.length === 1 && classes.length >= 1) {
+      const [main] = mains;
+      const tasters = classes.filter((c) => {
+        if (MULTI_WEEK.test(c.name)) return false;
+        const gap = minutes(main.start) - minutes(c.end);
+        return gap >= 0 && gap <= TASTER_GAP_MIN;
+      });
+      if (tasters.length === 1) {
+        const [taster] = tasters;
+        const price = [main.price, taster.price && `taster class: ${taster.price}`]
+          .filter(Boolean)
+          .join('; ');
+        const tasterBlurb = [taster.name, taster.description].filter(Boolean).join('\\n');
+        const description = [main.description, tasterBlurb].filter(Boolean).join('\\n\\n');
+
+        out.push({
+          ...main,
+          start: taster.start,
+          tasterClass: taster.start,
+          price,
+          description,
+        });
+        continue;
+      }
+      out.push(main);
+      continue;
+    }
+
+    out.push(...mains);
   }
   return out;
 }
@@ -288,19 +420,12 @@ export async function scrape() {
   if (!listRes.ok) throw new Error(`${label}: HTTP ${listRes.status}`);
   const listHtml = await listRes.text();
 
-  // Extract event page paths from the listing CMS slider.
-  const $ = cheerio.load(listHtml);
-  const paths = new Set();
-  $('a.blog66_title-link, a.blog66_image-link').each((_, el) => {
-    const href = $(el).attr('href') ?? '';
-    if (href.startsWith('/evenemang/')) paths.add(href);
-  });
+  const paths = parseListing(listHtml, { today: stockholmToday() });
+  if (paths.length === 0) return [];
 
-  if (paths.size === 0) return [];
-
-  const results = await Promise.all([...paths].map(async (p) => {
+  const results = await Promise.all(paths.map(async (p) => {
     try {
-      const res = await fetch(`${BASE}${p}`, { redirect: 'follow' });
+      const res = await fetch(new URL(p, BASE).href, { redirect: 'follow' });
       if (!res.ok) return [];
       return parse(await res.text());
     } catch {

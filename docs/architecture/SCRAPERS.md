@@ -163,11 +163,12 @@ In order:
    - **One candidate per id.** Because ids are `<venue>-<date>`, two events a
      source finds on the same night collide. A source that knows how its
      same-night events relate folds them itself — Chicago's `mergeSameNight`
-     folds a taster class into the main event (the main event keeps its name,
-     url and end; the taster adds the earlier start, `taster_class`, its price
-     and its blurb). Any collision left over is caught by the runner: it keeps
-     the first candidate and flags the rest in the report, rather than letting
-     the last one silently overwrite the row.
+     drops standalone/non-taster classes, folds an immediate pre-event taster
+     class into the main event (the main event keeps its name, url and end; the
+     taster adds the earlier start, `taster_class`, its price and its blurb),
+     and places `Danskväll` ahead of `Konsert`. Any collision left over is caught
+     by the runner: it keeps the first candidate and flags the rest in the
+     report, rather than letting the last one silently overwrite the row.
 6. **Classify each surviving candidate:**
    - Scraper-owned id already exists **and a non-empty scraped field differs**
      → **UPDATE** (record the field-level `old → new`). As on the exception
@@ -289,7 +290,7 @@ venue registry.
 
 | Source | URL | Type → relevance | Notes |
 |---|---|---|---|
-| **Chicago** | `chicago75.se/evenemang` | swing-dance studio → `'all'` | Keep every event. |
+| **Chicago** | `chicago75.se/pa-gang` | swing-dance studio → `'all'` | Reads `#evenemang` (`[data-event-list]`, skipping `[data-kalendarium]` weekly courses), extracts structured fields from each event page's `Event` JSON-LD / facts panel / `.desc`, drops standalone `Workshop`/class pages, folds immediate pre-event tasters, and prioritizes `Danskväll` over `Konsert` on same-date ties. (`www.chicago75.se/evenemang` moved to `chicago75.se/pa-gang` in Dec 2026.) |
 | **S:ta Clara Bierhaus** | `stockholm.staclara.se/calendar.html` | jazz/blues pub → `'roster'` | Events are `<calendar-entry>` elements under a month `<h2>` header, each with its data as JSON in an inline `<script>` (`date` = "Thu 19", `content` = `BAND 19-22<BR>genre` HTML). The `www.` root moved to a venue picker in Nov 2026. |
 | **Norrport** | `norrport.se/kalender/` | mixed venue → `'roster'` | Grid of `.np-grid-card` divs; date from the booking button's `data-date`; band name from title before `\|` (emoji and trailing `!`/`:` stripped). Cards usually list a start time only, so a missing `end` is filled as start + 3h, the venue's usual slot. Private ("Abonnerat") and closed days have no bookable button and are skipped. |
 | **Årstaliden** | `arstablick.com/Lindyhop.html` | Lindy night → `'all'` | Static `<li>` list; year from page text ("sommaren 2026"); `parse(html, refDate)` for test determinism. |

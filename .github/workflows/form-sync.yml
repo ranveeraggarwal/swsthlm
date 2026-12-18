@@ -30,6 +30,9 @@ jobs:
         env:
           FORM_RESPONSES_CSV_URL: ${{ secrets.FORM_RESPONSES_CSV_URL }}
         run: node scripts/form-sync.mjs
+      - name: Load maintainers
+        id: maintainers
+        run: echo "list=$(sed 's/#.*//' .github/maintainers.txt | tr -d ' \t\r' | awk 'NF' | paste -sd, -)" >> "$GITHUB_OUTPUT"
       - name: Open / update form-submissions review PR
         uses: peter-evans/create-pull-request@v6
         with:
@@ -40,4 +43,5 @@ jobs:
           title: 'Form submissions: review'
           body-path: form-sync-report.md
           labels: data
+          reviewers: ${{ steps.maintainers.outputs.list }}
           delete-branch: false

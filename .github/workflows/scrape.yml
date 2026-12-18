@@ -25,6 +25,9 @@ jobs:
       - run: npm ci
       - name: Run scrapers
         run: node scripts/scrape.mjs
+      - name: Load maintainers
+        id: maintainers
+        run: echo "list=$(sed 's/#.*//' .github/maintainers.txt | tr -d ' \t\r' | awk 'NF' | paste -sd, -)" >> "$GITHUB_OUTPUT"
       - name: Open / update events review PR
         uses: peter-evans/create-pull-request@v6
         with:
@@ -37,6 +40,7 @@ jobs:
           title: 'Scraped events: review'
           body-path: scrape-report.md
           labels: data
+          reviewers: ${{ steps.maintainers.outputs.list }}
           delete-branch: false
 
       # Separate PR for roster curation: unknown acts proposed as swing=unknown
@@ -51,6 +55,7 @@ jobs:
           title: 'New acts: add to the band roster?'
           body-path: new-bands-report.md
           labels: data
+          reviewers: ${{ steps.maintainers.outputs.list }}
           delete-branch: false
 
       # Last, so both PRs above are still opened/updated. A source that declares

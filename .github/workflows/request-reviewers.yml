@@ -1,0 +1,72 @@
+name: Request maintainer reviews
+
+# Requests a review from every maintainer in .github/maintainers.txt (except
+# the PR author) on every opened or ready-for-review PR.
+#
+# Uses pull_request_target so fork and Dependabot PRs also have permission to
+# request reviewers. Never checks out or executes PR head code — only reads
+# .github/maintainers.txt from the default branch via the GitHub API.
+#
+# Note: PRs opened by GITHUB_TOKEN workflows (scrape, form-sync, mark-ended)
+# do not trigger pull_request_target, so those workflows pass reviewers
+# directly to peter-evans/create-pull-request from the same maintainers file.
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  request-reviewers:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request reviews from maintainers
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const defaultBranch = context.payload.repository.default_branch;
+
+            const { data } = await github.rest.repos.getContent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              path: '.github/maintainers.txt',
+              ref: defaultBranch,
+            });
+
+            if (Array.isArray(data) || !('content' in data)) {
+              throw new Error('Expected .github/maintainers.txt to be a file');
+            }
+
+            const text = Buffer.from(data.content, 'base64').toString('utf8');
+            const maintainers = text
+              .split(/\r?\n/)
+              .map((line) => line.replace(/#.*/, '').trim())
+              .filter(Boolean);
+
+            const author = (pr.user?.login ?? '').toLowerCase();
+            const alreadyRequested = new Set(
+              (pr.requested_reviewers ?? []).map((r) => r.login.toLowerCase()),
+            );
+
+            const reviewers = maintainers.filter((login) => {
+              const lower = login.toLowerCase();
+              return lower !== author && !alreadyRequested.has(lower);
+            });
+
+            if (reviewers.length === 0) {
+              core.info('No additional maintainer reviewers to request.');
+              return;
+            }
+
+            core.info(`Requesting reviewers: ${reviewers.join(', ')}`);
+            await github.rest.pulls.requestReviewers({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pr.number,
+              reviewers,
+            });

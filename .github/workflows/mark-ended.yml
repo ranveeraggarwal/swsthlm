@@ -28,6 +28,9 @@ jobs:
       - run: npm ci
       - name: Mark ended events
         run: node scripts/mark-ended.mjs
+      - name: Load maintainers
+        id: maintainers
+        run: echo "list=$(sed 's/#.*//' .github/maintainers.txt | tr -d ' \t\r' | awk 'NF' | paste -sd, -)" >> "$GITHUB_OUTPUT"
       - name: Open / update review PR
         uses: peter-evans/create-pull-request@v6
         with:
@@ -40,4 +43,5 @@ jobs:
           title: 'Mark ended events'
           body-path: mark-ended-report.md
           labels: data
+          reviewers: ${{ steps.maintainers.outputs.list }}
           delete-branch: false

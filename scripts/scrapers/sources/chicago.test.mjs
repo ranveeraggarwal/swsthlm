@@ -1,12 +1,22 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse, relevance, mergeSameNight } from './chicago.mjs';
+import { parse, parseListing, relevance, mergeSameNight, scrape, url } from './chicago.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(path.join(here, '../fixtures/chicago.html'), 'utf-8');
+const listingHtml = readFileSync(path.join(here, '../fixtures/chicago-listing.html'), 'utf-8');
 const events = parse(html);
+
+const withTitle = (title, source = html) => source
+  .replace(/<h1[^>]*>.*?<\/h1>/s, `<h1>${title}</h1>`);
+
+const withBlurb = (title, paragraphs, source = html) => withTitle(title, source)
+  .replace(
+    /<div class="desc"[^>]*>.*?<\/div>/s,
+    `<div class="desc">${paragraphs.map((p) => `<p>${p}</p>`).join('')}</div>`,
+  );
 
 describe('chicago parser', () => {
   it('parses the event page into one candidate', () => {
@@ -15,10 +25,11 @@ describe('chicago parser', () => {
 
   it('extracts the core fields from Chicago Elevdans', () => {
     expect(events[0]).toMatchObject({
-      id: 'chicago-2026-06-13',
+      id: 'chicago-2026-12-12',
       name: 'Chicago Elevdans',
+      category: 'Danskväll',
       venueId: 'chicago',
-      date: '2026-06-13',
+      date: '2026-12-12',
       start: '20:00',
       end: '23:00',
       style: 'all',
@@ -31,15 +42,15 @@ describe('chicago parser', () => {
   });
 
   it('extracts the price from the facts panel', () => {
-    expect(events[0].price).toBe('200 kr (150 kr för rabatterade)');
+    expect(events[0].price).toBe('150 kr (100 kr för rabatterade) OBS! inget förköp');
   });
 
   it('leaves price empty when the page has no Pris row', () => {
-    const noPrice = html.replace('>Pris<', '>Plats<');
+    const noPrice = html.replace('>Pris<', '>Avgift<');
     expect(parse(noPrice)[0]?.price).toBe('');
   });
 
-  it('extracts the description from the rich-text body', () => {
+  it('extracts the description from the .desc body', () => {
     expect(events[0].description).toMatch(/^I slutet av varje kursomgång/);
     expect(events[0].description).toMatch(/Varmt välkomna alla!$/);
   });
@@ -59,16 +70,60 @@ describe('chicago parser', () => {
 
   it('keeps dates out of the description (DATA.md hygiene)', () => {
     expect(events[0].description).not.toMatch(/\d{1,2}\/\d{1,2}/);
+    const withDate = withBlurb('Chicago Elevdans', ['Nästa danskväll Lördag 13/6 2026 blir extra festlig.']);
+    expect(parse(withDate)[0].description).toBe('Nästa danskväll blir extra festlig.');
   });
 
-  it('strips Webflow invisible filler from the description', () => {
+  it('strips invisible filler characters from the description', () => {
     expect(events[0].description).not.toMatch(/[\u200b\u200c\u200d\u2060\ufeff\u00a0]/);
+    const dirty = withBlurb('Chicago Elevdans', ['Kvällen\u200b bjuder\u00a0på\ufeff sväng.']);
+    expect(parse(dirty)[0].description).toBe('Kvällen bjuder på sväng.');
+    expect(parse(dirty)[0].description).not.toMatch(/[\u200b\u200c\u200d\u2060\ufeff\u00a0]/);
   });
 
-  it('sets the event URL from the Webflow item slug', () => {
-    expect(events[0].url).toBe(
-      'https://www.chicago75.se/evenemang/chicago-elevdans-3',
+  it('sets the canonical event URL', () => {
+    expect(events[0].url).toBe('https://chicago75.se/evenemang/chicago-elevdans-5');
+  });
+
+  it('extracts category with or without the "Har varit · " prefix', () => {
+    expect(parse(html.replace('Har varit · Danskväll · lördag 12 december 2026', 'Konsert · lör 19 dec'))[0]?.category).toBe('Konsert');
+    expect(parse(html.replace('Har varit · Danskväll · lördag 12 december 2026', 'Har varit · Workshop · söndag 4 oktober 2026'))[0]?.category).toBe('Workshop');
+    expect(parse(html.replace('Har varit · Danskväll · lördag 12 december 2026', 'Workshop · ons 6 jan'))[0]?.category).toBe('Workshop');
+  });
+
+  it('converts JSON-LD UTC timestamps to Stockholm local time across DST and midnight', () => {
+    const summer = html
+      .replace('2026-12-12T19:00:00.000Z', '2026-08-26T16:00:00.000Z')
+      .replace('2026-12-12T22:00:00.000Z', '2026-08-26T22:00:00.000Z');
+    expect(parse(summer)[0]).toMatchObject({ date: '2026-08-26', start: '18:00', end: '00:00' });
+
+    const winterMidnight = html
+      .replace('2026-12-12T19:00:00.000Z', '2026-11-28T20:00:00.000Z')
+      .replace('2026-12-12T22:00:00.000Z', '2026-11-28T23:00:00.000Z');
+    expect(parse(winterMidnight)[0]).toMatchObject({ date: '2026-11-28', start: '21:00', end: '00:00' });
+  });
+
+  it('falls back to the facts panel (Datum / Tid) when Event JSON-LD is absent', () => {
+    const noEventLd = html.replace(
+      /<script type="application\/ld\+json">\{"@context":"https:\/\/schema\.org","@type":"Event".*?<\/script>/s,
+      '',
     );
+    expect(parse(noEventLd)[0]).toMatchObject({
+      id: 'chicago-2026-12-12',
+      date: '2026-12-12',
+      start: '20:00',
+      end: '23:00',
+    });
+
+    const midnightFallback = noEventLd.replace('20:00–23:00', '20:00–24:00');
+    expect(parse(midnightFallback)[0]).toMatchObject({
+      date: '2026-12-12',
+      start: '20:00',
+      end: '00:00',
+    });
+
+    expect(parse(noEventLd.replace('20:00–23:00', '25:00–26:00'))).toEqual([]);
+    expect(parse(noEventLd.replaceAll('lördag 12 december 2026', 'lördag 31 februari 2026'))).toEqual([]);
   });
 
   it('declares all relevance (swing-dedicated venue)', () => {
@@ -76,35 +131,23 @@ describe('chicago parser', () => {
   });
 
   it('detects DJ nights from the title', () => {
-    const djHtml = html.replaceAll('Chicago Elevdans', 'Chicago Swing Wednesdays - DJs The Hot Shots');
-    const djEvents = parse(djHtml);
+    const djEvents = parse(withTitle('Chicago Swing Wednesdays - DJs The Hot Shots'));
     expect(djEvents[0]?.music).toBe('dj');
   });
 
   it('extracts DJ name from "DJs [Name]" title', () => {
-    const djHtml = html.replaceAll('Chicago Elevdans', 'Chicago Swing Wednesdays - DJs The Hot Shots');
-    const djEvents = parse(djHtml);
+    const djEvents = parse(withTitle('Chicago Swing Wednesdays - DJs The Hot Shots'));
     expect(djEvents[0]?.dj).toBe('The Hot Shots');
   });
 
   it('detects DJ night without a named DJ ("DJ-kväll")', () => {
-    const djHtml = html.replaceAll('Chicago Elevdans', 'Onsdag DJ-kväll');
-    const djEvents = parse(djHtml);
+    const djEvents = parse(withTitle('Onsdag DJ-kväll'));
     expect(djEvents[0]?.music).toBe('dj');
     expect(djEvents[0]?.dj).toBeFalsy();
   });
 
   describe('DJ nights whose title does not say DJ', () => {
     // Zinken's Rhythm Club (Thursdays): the title has no "DJ", the blurb does.
-    // Swapping the fixture's title and rich-text body keeps everything else
-    // (date, time, slug) parseable.
-    const withBlurb = (title, paragraphs) => html
-      .replaceAll('Chicago Elevdans', title)
-      .replace(
-        /<div class="text-rich-text w-richtext">.*?<\/div>/,
-        `<div class="text-rich-text w-richtext">${paragraphs.map((p) => `<p>${p}</p>`).join('')}</div>`,
-      );
-
     const intro = 'Zinken’s Rhythm Club. An almost weekly social dance evening with up-tempo DJ music for fast dancing.';
     const outro = 'We think this will be a good complement to our Live Music dance evenings on Wednesdays and Saturdays.';
 
@@ -149,19 +192,21 @@ describe('chicago parser', () => {
   });
 
   it('extracts the band from a "Chicago Live Wednesdays - [Band]" title', () => {
-    const liveHtml = html.replaceAll('Chicago Elevdans', "Chicago Live Wednesdays - Hällgren's Lucky Quartet");
-    const liveEvents = parse(liveHtml);
+    const liveEvents = parse(withTitle("Chicago Live Wednesdays - Hällgren's Lucky Quartet"));
     expect(liveEvents[0]?.music).toBe('live');
     expect(liveEvents[0]?.band).toBe("Hällgren's Lucky Quartet");
   });
 
-  it('leaves band unset for titles without the "Chicago Live Wednesdays -" pattern', () => {
+  it('leaves band unset for "Chicago Live Wednesdays - TBA" and titles without the pattern', () => {
     expect(events[0]?.band).toBeFalsy();
+    const tbaEvents = parse(withTitle('Chicago Live Wednesdays - TBA'));
+    expect(tbaEvents[0]?.music).toBe('live');
+    expect(tbaEvents[0]?.band).toBeFalsy();
+    expect(tbaEvents[0]?.beginnerClass).toBe(tbaEvents[0]?.start);
   });
 
   it('sets the beginner drop-in class for Chicago Live Wednesdays, at doors time', () => {
-    const liveHtml = html.replaceAll('Chicago Elevdans', "Chicago Live Wednesdays - Hällgren's Lucky Quartet");
-    const liveEvents = parse(liveHtml);
+    const liveEvents = parse(withTitle("Chicago Live Wednesdays - Hällgren's Lucky Quartet"));
     expect(liveEvents[0]?.beginnerClass).toBe(liveEvents[0]?.start);
   });
 
@@ -169,37 +214,72 @@ describe('chicago parser', () => {
     expect(events[0]?.beginnerClass).toBeFalsy();
   });
 
-  it('returns [] when there is no parseable time', () => {
-    const noTime = html.replace(
-      /Mellan \d{2}:\d{2} [–-] \d{2}:\d{2}[^""]*/,
-      'Ambitionen är hög',
-    );
+  it('returns [] when neither JSON-LD endDate nor Tid provides a time range', () => {
+    const noTime = html
+      .replace(/"endDate":"[^"]+",?/, '')
+      .replace('20:00–23:00', '20:00');
     expect(parse(noTime)).toHaveLength(0);
   });
 });
 
+describe('chicago listing parser', () => {
+  it('extracts only /evenemang/ paths from [data-event-list], ignoring Kalendarium courses and /kursutbud', () => {
+    const paths = parseListing(listingHtml);
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths.every((p) => p.startsWith('/evenemang/'))).toBe(true);
+    expect(paths.some((p) => p.includes('kursutbud') || p.includes('danskurser'))).toBe(false);
+    expect(paths).toContain('/evenemang/chicago-elevdans-5');
+    expect(paths).toContain('/evenemang/chicagos-julavslutning---hornsgatan-ramblers');
+  });
+
+  it('filters out past events when today is provided, keeping only upcoming events', () => {
+    const upcoming = parseListing(listingHtml, { today: '2026-12-18' });
+    expect(upcoming).toEqual([
+      '/evenemang/the-hot-shots---show-pa-chicago',
+      '/evenemang/the-hot-shots---show-pa-chicago-18-30',
+      '/evenemang/chicagos-julavslutning---hornsgatan-ramblers',
+      '/evenemang/öppet-hus-gratis-drop-in-prova-på-kurser',
+      '/evenemang/chicago-live-wednesdays-midnight-swing-society-copy',
+    ]);
+  });
+
+  it('ignores bare /evenemang/ links and falls back to data-start when data-when is non-ISO', () => {
+    const synthetic = `
+      <div data-event-list>
+        <a href="/evenemang/" data-card data-start="2099-01-06T18:00:00.000Z">
+          <span data-when="2099-01-06"></span>
+        </a>
+        <a href="/evenemang/non-iso-when" data-card data-start="2099-01-07T18:00:00.000Z">
+          <span data-when="7/1"></span>
+        </a>
+      </div>
+    `;
+    expect(parseListing(synthetic, { today: '2026-12-18' })).toEqual(['/evenemang/non-iso-when']);
+  });
+});
+
 describe('mergeSameNight', () => {
-  // The two pages Chicago published for 2026-10-04: a musicality taster that
-  // runs straight into the jam. Both map to id chicago-2026-10-04.
   const base = { style: 'all', venueId: 'chicago', date: '2026-10-04', music: 'live', organizer: 'Chicago Swing Dance Studio', status: 'live' };
   const jam = {
     ...base,
     id: 'chicago-2026-10-04',
     name: 'Chicago "Swing" Jam Session #22',
+    category: 'Konsert',
     start: '19:00',
     end: '22:00',
     price: 'fri entré - men swisha dricks till husbandet!',
-    url: 'https://www.chicago75.se/evenemang/chicago-swing-jam-session-22',
+    url: 'https://chicago75.se/evenemang/chicago-swing-jam-session-22',
     description: 'A jam session at Chicago!',
   };
   const taster = {
     ...base,
     id: 'chicago-2026-10-04',
     name: 'Lindy Hop Musicality Class with Live Music',
+    category: 'Workshop',
     start: '18:00',
     end: '19:00',
     price: '200kr (140 kr för rabatterade)',
-    url: 'https://www.chicago75.se/evenemang/lindy-hop-musicality-class-with-live-music',
+    url: 'https://chicago75.se/evenemang/lindy-hop-musicality-class-with-live-music',
     description: 'Explore how musicians think when they play.',
   };
 
@@ -230,14 +310,233 @@ describe('mergeSameNight', () => {
     );
   });
 
-  it('leaves events on different nights alone', () => {
-    const other = { ...taster, id: 'chicago-2026-10-05', date: '2026-10-05' };
-    expect(mergeSameNight([jam, other])).toEqual([jam, other]);
+  it('drops standalone classes, courses, and workshops', () => {
+    const course = {
+      ...base,
+      id: 'chicago-2026-09-05',
+      date: '2026-09-05',
+      name: '8 week blues dancing course with Nikoleta and Nick',
+      category: 'Workshop',
+      start: '11:00',
+      end: '12:00',
+    };
+    const workshopNoKeyword = {
+      ...base,
+      id: 'chicago-2026-03-01',
+      date: '2026-03-01',
+      name: 'Lindy Hop Akrobatik med Elice och Nils',
+      category: 'Workshop',
+      start: '13:00',
+      end: '16:00',
+    };
+    const standaloneTaster = {
+      ...taster,
+      id: 'chicago-2026-10-05',
+      date: '2026-10-05',
+    };
+    expect(mergeSameNight([course, workshopNoKeyword, standaloneTaster])).toEqual([]);
   });
 
-  it('does not treat a class hours before the main event as its taster', () => {
+  it('drops non-taster and overlapping classes on the same night as a main event without folding', () => {
     const course = { ...taster, name: 'Balboa kurs', start: '17:15', end: '18:15' };
-    const zinken = { ...jam, name: "Zinken's Rhythm Club", start: '20:30', end: '22:30' };
-    expect(mergeSameNight([course, zinken])).toHaveLength(2);
+    const zinken = { ...jam, name: "Zinken's Rhythm Club", category: 'Danskväll', start: '20:30', end: '22:30' };
+    const zinkenOut = mergeSameNight([course, zinken]);
+    expect(zinkenOut).toEqual([zinken]);
+    expect(zinkenOut[0].tasterClass).toBeUndefined();
+
+    const oppetHus = {
+      ...base,
+      id: 'chicago-2027-01-06',
+      date: '2027-01-06',
+      name: 'ÖPPET HUS - Gratis drop-in prova-på-kurser',
+      category: 'Workshop',
+      start: '18:00',
+      end: '20:00',
+    };
+    const clw = {
+      ...base,
+      id: 'chicago-2027-01-06',
+      date: '2027-01-06',
+      name: 'Chicago Live Wednesdays - TBA',
+      category: 'Danskväll',
+      start: '19:00',
+      end: '23:00',
+      beginnerClass: '19:00',
+    };
+    expect(mergeSameNight([oppetHus, clw])).toEqual([clw]);
+  });
+
+  it('never folds a multi-week course even if its end time is close to a main event', () => {
+    for (const title of [
+      '8 week blues dancing course with Nikoleta and Nick',
+      '8-veckorskurs i Balboa',
+      '6 veckors kurs',
+    ]) {
+      const multiWeek = {
+        ...taster,
+        name: title,
+        category: 'Workshop',
+        start: '19:00',
+        end: '20:00',
+      };
+      const bluesNite = { ...jam, name: 'THE BLUE ROOM – BLUES NITE', category: 'Danskväll', start: '20:00', end: '00:00' };
+      expect(mergeSameNight([multiWeek, bluesNite])).toEqual([bluesNite]);
+    }
+  });
+
+  it('drops uncategorized Swedish compound/Unicode class titles while keeping non-class words', () => {
+    const classTitles = [
+      'Prova på Lindy Hop',
+      'Gratis prova-på!',
+      'Buggkurs med Tobias och Lena',
+      'AW på Chicago - Temakurs - Swing Out Basics',
+    ].map((name, i) => ({
+      ...base,
+      id: `chicago-2026-10-0${i + 1}`,
+      date: `2026-10-0${i + 1}`,
+      name,
+      start: '17:00',
+      end: '18:00',
+    }));
+    expect(mergeSameNight(classTitles)).toEqual([]);
+
+    const nonClasses = [
+      { ...base, id: 'chicago-2026-10-08', date: '2026-10-08', name: 'Classic Swing Night', start: '20:00', end: '23:00' },
+      { ...base, id: 'chicago-2026-10-09', date: '2026-10-09', name: 'Klassisk jazz', start: '20:00', end: '23:00' },
+    ];
+    expect(mergeSameNight(nonClasses)).toEqual(nonClasses);
+  });
+
+  it('keeps a Danskväll even when its title mentions prova-på-kurs', () => {
+    const danskvall = {
+      ...jam,
+      name: 'CHICAGO Swing Wednesdays - samt öppet hus - gratis lindy hop prova-på-kurs',
+      category: 'Danskväll',
+    };
+    expect(mergeSameNight([danskvall])).toEqual([danskvall]);
+  });
+
+  it('sorts Danskväll before Konsert on the same date so social dances win chicago-<date>', () => {
+    const show1 = {
+      ...base,
+      id: 'chicago-2026-12-19',
+      date: '2026-12-19',
+      name: 'The Hot Shots - show på Chicago (15.00)',
+      category: 'Konsert',
+      start: '15:00',
+      end: '16:00',
+    };
+    const show2 = {
+      ...base,
+      id: 'chicago-2026-12-19',
+      date: '2026-12-19',
+      name: 'The Hot Shots - show på Chicago (18.30)',
+      category: 'Konsert',
+      start: '18:30',
+      end: '19:30',
+    };
+    const jul = {
+      ...base,
+      id: 'chicago-2026-12-19',
+      date: '2026-12-19',
+      name: 'CHICAGOS JULAVSLUTNING - Hornsgatan Ramblers',
+      category: 'Danskväll',
+      start: '21:00',
+      end: '00:00',
+    };
+    expect(mergeSameNight([show1, show2, jul]).map((e) => e.name)).toEqual([
+      jul.name,
+      show1.name,
+      show2.name,
+    ]);
+  });
+
+  it('leaves non-class events on different nights alone', () => {
+    const other = { ...jam, id: 'chicago-2026-10-05', date: '2026-10-05', name: "Zinken's Rhythm Club" };
+    expect(mergeSameNight([jam, other])).toEqual([jam, other]);
+  });
+});
+
+describe('chicago scrape()', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('throws on a non-OK listing HTTP response', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, text: async () => '' })));
+    await expect(scrape()).rejects.toThrow(/HTTP 503/);
+  });
+
+  it('fetches only upcoming events, encodes non-ASCII slugs, drops workshops, and skips 404 pages', async () => {
+    const listing = `
+      <div data-kalendarium>
+        <li data-row="k-1"><a href="/kursutbud?tag=Prova">Lindy Hop – Nybörjare</a></li>
+        <li data-row="e-1"><a href="/evenemang/kalendarium-only">Kalendarium Only</a></li>
+      </div>
+      <div data-event-list>
+        <a href="/evenemang/past-dance" data-card data-start="2020-01-01T18:00:00.000Z">
+          <span data-when="2020-01-01"></span>
+        </a>
+        <a href="/evenemang/öppet-hus-gratis-drop-in-prova-på-kurser" data-card data-start="2099-01-06T17:00:00.000Z">
+          <span data-when="2099-01-06"></span>
+        </a>
+        <a href="/evenemang/missing-page" data-card data-start="2099-01-06T19:00:00.000Z">
+          <span data-when="2099-01-06"></span>
+        </a>
+        <a href="/evenemang/future-wednesday" data-card data-start="2099-01-07T18:00:00.000Z">
+          <span data-when="2099-01-07"></span>
+        </a>
+      </div>
+    `;
+
+    const workshopPage = html
+      .replace('Har varit · Danskväll · lördag 12 december 2026', 'Workshop · tis 6 jan')
+      .replace(/<h1[^>]*>.*?<\/h1>/s, '<h1>ÖPPET HUS - Gratis drop-in prova-på-kurser</h1>')
+      .replace('https://chicago75.se/evenemang/chicago-elevdans-5', 'https://chicago75.se/evenemang/%C3%B6ppet-hus-gratis-drop-in-prova-p%C3%A5-kurser')
+      .replace('2026-12-12T19:00:00.000Z', '2099-01-06T17:00:00.000Z')
+      .replace('2026-12-12T22:00:00.000Z', '2099-01-06T19:00:00.000Z');
+
+    const dancePage = withBlurb(
+      'Chicago Live Wednesdays - Swing Band',
+      ['Socialdans till livemusik.'],
+      html
+        .replace('Har varit · Danskväll · lördag 12 december 2026', 'Danskväll · ons 7 jan')
+        .replace('https://chicago75.se/evenemang/chicago-elevdans-5', 'https://chicago75.se/evenemang/future-wednesday')
+        .replace('2026-12-12T19:00:00.000Z', '2099-01-07T18:00:00.000Z')
+        .replace('2026-12-12T22:00:00.000Z', '2099-01-07T22:00:00.000Z'),
+    );
+
+    const encodedWorkshopUrl = 'https://chicago75.se/evenemang/%C3%B6ppet-hus-gratis-drop-in-prova-p%C3%A5-kurser';
+    const pages = new Map([
+      [url, { status: 200, body: listing }],
+      [encodedWorkshopUrl, { status: 200, body: workshopPage }],
+      ['https://chicago75.se/evenemang/missing-page', { status: 404, body: '' }],
+      ['https://chicago75.se/evenemang/future-wednesday', { status: 200, body: dancePage }],
+    ]);
+
+    const fetchedUrls = [];
+    vi.stubGlobal('fetch', vi.fn(async (reqUrl) => {
+      fetchedUrls.push(reqUrl);
+      const entry = pages.get(reqUrl);
+      if (!entry) return { ok: false, status: 404, text: async () => '' };
+      return { ok: entry.status < 400, status: entry.status, text: async () => entry.body };
+    }));
+
+    const out = await scrape();
+    expect(fetchedUrls).toEqual([
+      url,
+      encodedWorkshopUrl,
+      'https://chicago75.se/evenemang/missing-page',
+      'https://chicago75.se/evenemang/future-wednesday',
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      id: 'chicago-2099-01-07',
+      name: 'Chicago Live Wednesdays - Swing Band',
+      band: 'Swing Band',
+      date: '2099-01-07',
+      start: '19:00',
+      end: '23:00',
+      beginnerClass: '19:00',
+      url: 'https://chicago75.se/evenemang/future-wednesday',
+    });
   });
 });

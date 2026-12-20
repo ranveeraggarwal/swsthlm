@@ -15,6 +15,11 @@
 //   🎷 Sun 31 Jan · Livejazz & Lindy Hop (beginner class 18:30) · Parken Söder
 //
 // i.e. "<emoji> <weekday> <day> <month>[, <start>–<end>] · <name> · <venue>".
+// Stockholm only: a gig becomes an event only at a venue in venues.csv. An
+// untracked venue that names another town (OUTSIDE_STOCKHOLM) is skipped
+// silently; any other untracked venue is reported, since it may be a new
+// Stockholm place.
+//
 // A link is a gig iff its first segment holds a "<day> <month>" date; the rest
 // (Contact, Facebook, Instagram) are ignored silently. A gig link whose title
 // doesn't fit the rest of the shape (no name/venue segment, no usable time) is
@@ -74,6 +79,25 @@ const VENUE_ALIASES = {
   'arsta dansbana': 'arstaliden',
 };
 
+// The site is Stockholm-only, and the band also plays elsewhere. A gig is only
+// ever proposed at a venue in data/venues.csv (all Stockholm), so an
+// out-of-town gig can never become an event. This list only decides whether an
+// untracked venue is worth a note: one that names another town is skipped
+// quietly, so the review PR doesn't ask anyone to add, say, an Uppsala venue.
+// Normalised (accents stripped, lowercase); matched as whole words. Stockholm
+// suburbs (Solna, Lidingö, Nacka…) are deliberately NOT here.
+export const OUTSIDE_STOCKHOLM = [
+  'uppsala', 'goteborg', 'gothenburg', 'malmo', 'lund', 'vasteras', 'orebro',
+  'linkoping', 'norrkoping', 'jonkoping', 'gavle', 'sundsvall', 'umea', 'lulea',
+  'karlstad', 'vaxjo', 'kalmar', 'visby', 'gotland', 'eskilstuna', 'nykoping',
+  'sodertalje', 'norrtalje', 'enkoping', 'sigtuna', 'stragnas', 'strangnas',
+  'falun', 'borlange', 'helsingborg', 'halmstad', 'boras', 'trollhattan',
+  'ostersund', 'kristianstad', 'karlskrona', 'skovde', 'hudiksvall',
+  'oslo', 'kopenhamn', 'copenhagen', 'helsinki', 'helsingfors', 'tallinn',
+  'aland', 'mariehamn', 'turku', 'abo', 'berlin', 'hamburg', 'london', 'paris',
+  'herrang',
+];
+
 const pad = (n) => String(n).padStart(2, '0');
 const clean = (s) => (s ?? '').replace(/\s+/g, ' ').trim();
 const normVenue = (s) => clean(s).toLowerCase().normalize('NFD')
@@ -130,6 +154,12 @@ export function parseWhen(segment) {
   return { month, day, weekday, start, end };
 }
 
+// Does a venue string name a town outside Stockholm?
+export function isOutsideStockholm(raw) {
+  const words = new Set(normVenue(raw).split(/[\s:]+/));
+  return OUTSIDE_STOCKHOLM.some((town) => words.has(town));
+}
+
 // venues.csv rows -> lookup(venue string) -> venue_id | null.
 export function venueMatcher(venues) {
   const byName = new Map();
@@ -181,7 +211,8 @@ export function parse(html, { venues = [], refDate } = {}) {
 
     const venueId = venueOf(venueRaw);
     if (!venueId) {
-      notes.push(`unknown venue "${venueRaw}" — add it to data/venues.csv (or VENUE_ALIASES) and the gig will be proposed next run: "${title}"`);
+      if (isOutsideStockholm(venueRaw)) continue; // out of town: not for this site
+      notes.push(`untracked venue "${venueRaw}" — if it's in Stockholm, add it to data/venues.csv (or VENUE_ALIASES) and the gig will be proposed next run; if it's out of town, ignore this (or add the town to OUTSIDE_STOCKHOLM): "${title}"`);
       continue;
     }
 

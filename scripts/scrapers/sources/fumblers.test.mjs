@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Papa from 'papaparse';
-import { parse, parseWhen, resolveYear, venueMatcher, relevance } from './fumblers.mjs';
+import { parse, parseWhen, resolveYear, venueMatcher, isOutsideStockholm, relevance } from './fumblers.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const html = readFileSync(path.join(here, '../fixtures/fumblers-linktree.html'), 'utf-8');
@@ -48,7 +48,7 @@ describe('fumblers parser (fixture)', () => {
 
   it('flags the gig at an untracked venue instead of inventing one', () => {
     expect(notes).toHaveLength(1);
-    expect(notes[0]).toMatch(/unknown venue "Stockholms improvisationsteater"/);
+    expect(notes[0]).toMatch(/untracked venue "Stockholms improvisationsteater"/);
   });
 
   it('ignores the Contact, Facebook and Instagram links', () => {
@@ -119,6 +119,22 @@ describe('fumblers edge cases', () => {
     ), { venues, refDate: REF });
     expect(r.events.map((e) => e.venueId)).toEqual(['alvik']);
     expect(r.notes[0]).toMatch(/second gig on 2027-02-12/);
+  });
+
+  it('skips an out-of-town gig without proposing or flagging it', () => {
+    const r = parse(page(
+      'Sat 13 Feb, 19–23 · Swing Night · Katalin, Uppsala',
+      'Sun 14 Feb, 18–21 · Lindy Exchange · Folkets Hus Göteborg',
+    ), { venues, refDate: REF });
+    expect(r.events).toEqual([]);
+    expect(r.notes).toEqual([]);
+  });
+
+  it('only treats whole town names as out of town', () => {
+    expect(isOutsideStockholm('Katalin, Uppsala')).toBe(true);
+    expect(isOutsideStockholm('Göteborg')).toBe(true);
+    expect(isOutsideStockholm('Stockholms improvisationsteater')).toBe(false);
+    expect(isOutsideStockholm('Lundagatan 5')).toBe(false); // "lund" inside a street name
   });
 
   it('throws when the page has no Linktree data', () => {

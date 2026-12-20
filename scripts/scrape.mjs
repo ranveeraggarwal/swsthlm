@@ -27,8 +27,9 @@ import * as chicago from './scrapers/sources/chicago.mjs';
 import * as norrport from './scrapers/sources/norrport.mjs';
 import * as arstaliden from './scrapers/sources/arstaliden.mjs';
 import * as scala from './scrapers/sources/scala.mjs';
+import * as fumblers from './scrapers/sources/fumblers.mjs';
 
-const SOURCES = [staclara, chicago, norrport, arstaliden, scala];
+const SOURCES = [staclara, chicago, norrport, arstaliden, scala, fumblers];
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const ONEOFFS_PATH = path.join(DATA_DIR, 'oneoffs.csv');
@@ -136,7 +137,14 @@ async function main() {
 
   for (const src of SOURCES) {
     try {
-      const got = await src.scrape();
+      // A source returns CandidateEvent[], or { events, notes } when it has
+      // something a human should see that isn't an event (a band gig at a
+      // venue we don't track, a listing it couldn't read).
+      const result = await src.scrape();
+      const got = Array.isArray(result) ? result : (result?.events ?? []);
+      for (const note of (Array.isArray(result) ? [] : (result?.notes ?? []))) {
+        sourceNotes.push(`⚠️ ${src.label}: ${note}`);
+      }
       if (got.length === 0) {
         sourceNotes.push(`⚠️ ${src.label}: returned 0 events — check the source`);
       }

@@ -62,20 +62,14 @@ const MONTHS = {
 };
 // Sunday = 0, matching Date#getUTCDay. English and Swedish abbreviations.
 const WEEKDAYS = {
-  sun: 0, sön: 0, son: 0, mon: 1, mån: 1, tue: 2, tis: 2, wed: 3, ons: 3,
+  sun: 0, sön: 0, son: 0, mon: 1, mån: 1, man: 1, tue: 2, tis: 2, wed: 3, ons: 3,
   thu: 4, tor: 4, fri: 5, fre: 5, sat: 6, lör: 6, lor: 6,
 };
 
-// Venue strings that don't match a venues.csv name as written. Keys are
-// normalised (see normVenue). Everything else is matched against the venue
-// names in data/venues.csv, so adding a venue there is usually enough.
+// Venue strings that don't match a venues.csv name or id as written. Keys are
+// normalised (see normVenue). Everything else is matched against data/venues.csv,
+// so adding a venue there is usually enough.
 const VENUE_ALIASES = {
-  'parken soder': 'parken-soder',
-  'swedish swing society': 'sss',
-  sss: 'sss',
-  'alviks kulturhus': 'alvik',
-  alvik: 'alvik',
-  'arstaliden': 'arstaliden',
   'arsta dansbana': 'arstaliden',
 };
 
@@ -90,7 +84,7 @@ export const OUTSIDE_STOCKHOLM = [
   'uppsala', 'goteborg', 'gothenburg', 'malmo', 'lund', 'vasteras', 'orebro',
   'linkoping', 'norrkoping', 'jonkoping', 'gavle', 'sundsvall', 'umea', 'lulea',
   'karlstad', 'vaxjo', 'kalmar', 'visby', 'gotland', 'eskilstuna', 'nykoping',
-  'sodertalje', 'norrtalje', 'enkoping', 'sigtuna', 'stragnas', 'strangnas',
+  'sodertalje', 'norrtalje', 'enkoping', 'sigtuna', 'strangnas',
   'falun', 'borlange', 'helsingborg', 'halmstad', 'boras', 'trollhattan',
   'ostersund', 'kristianstad', 'karlskrona', 'skovde', 'hudiksvall',
   'oslo', 'kopenhamn', 'copenhagen', 'helsinki', 'helsingfors', 'tallinn',
@@ -132,7 +126,7 @@ export function resolveYear(month, day, weekday, ref) {
 function toMinutes(h, m) {
   const hh = Number(h);
   const mm = Number(m ?? 0);
-  if (!(hh >= 0 && hh <= 24 && mm >= 0 && mm <= 59)) return null;
+  if (!((hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) || (hh === 24 && mm === 0))) return null;
   return (hh % 24) * 60 + mm;
 }
 const fmt = (min) => `${pad(Math.floor(min / 60) % 24)}:${pad(min % 60)}`;
@@ -163,13 +157,18 @@ export function isOutsideStockholm(raw) {
 // venues.csv rows -> lookup(venue string) -> venue_id | null.
 export function venueMatcher(venues) {
   const byName = new Map();
+  const validIds = new Set();
   for (const v of venues) {
-    if (v.id) byName.set(normVenue(v.name), v.id);
-    if (v.id) byName.set(normVenue(v.id), v.id);
+    if (!v.id) continue;
+    validIds.add(v.id);
+    byName.set(normVenue(v.name), v.id);
+    byName.set(normVenue(v.id), v.id);
   }
   return (raw) => {
     const key = normVenue(raw);
-    return VENUE_ALIASES[key] ?? byName.get(key) ?? null;
+    const alias = VENUE_ALIASES[key];
+    if (alias && (validIds.size === 0 || validIds.has(alias))) return alias;
+    return byName.get(key) ?? null;
   };
 }
 
@@ -185,6 +184,7 @@ function nextData(html) {
 // { year, month, day } (Stockholm today by default).
 export function parse(html, { venues = [], refDate } = {}) {
   const ref = refDate ?? stockholmToday();
+  const refIso = `${ref.year}-${pad(ref.month)}-${pad(ref.day ?? 1)}`;
   const venueOf = venueMatcher(venues);
   const links = nextData(html)?.props?.pageProps?.links ?? [];
 
@@ -198,8 +198,13 @@ export function parse(html, { venues = [], refDate } = {}) {
     const when = parseWhen(parts[0]);
     if (!when) continue; // not a gig link (Contact, Facebook, Instagram…)
 
+    const year = resolveYear(when.month, when.day, when.weekday, ref);
+    if (!isRealDate(year, when.month, when.day)) continue;
+    const date = `${year}-${pad(when.month)}-${pad(when.day)}`;
+    const isPast = date < refIso;
+
     if (parts.length < 3) {
-      notes.push(`gig link not in "date · name · venue" form, skipped: "${title}"`);
+      if (!isPast) notes.push(`gig link not in "date · name · venue" form, skipped: "${title}"`);
       continue;
     }
     const venueRaw = clean(parts[parts.length - 1]);
@@ -207,28 +212,27 @@ export function parse(html, { venues = [], refDate } = {}) {
 
     const classTime = middle.match(/beginner class\s+(\d{1,2})[:.](\d{2})|nybörjar\w*\s+(\d{1,2})[:.](\d{2})/i);
     const classMin = classTime ? toMinutes(classTime[1] ?? classTime[3], classTime[2] ?? classTime[4]) : null;
-    const name = clean(middle.replace(/\s*\((?:[^)]*\b(?:beginner|nybörjar)[^)]*)\)\s*/gi, ' '));
+    const name = clean(middle.replace(/\s*\((?:[^)]*\b(?:beginner|nybörjar)[^)]*)\)\s*/gi, ' ')) || BAND;
 
     const venueId = venueOf(venueRaw);
     if (!venueId) {
       if (isOutsideStockholm(venueRaw)) continue; // out of town: not for this site
-      notes.push(`untracked venue "${venueRaw}" — if it's in Stockholm, add it to data/venues.csv (or VENUE_ALIASES) and the gig will be proposed next run; if it's out of town, ignore this (or add the town to OUTSIDE_STOCKHOLM): "${title}"`);
+      if (!isPast) {
+        notes.push(`untracked venue "${venueRaw}" — if it's in Stockholm, add it to data/venues.csv (or VENUE_ALIASES) and the gig will be proposed next run; if it's out of town, ignore this (or add the town to OUTSIDE_STOCKHOLM): "${title}"`);
+      }
       continue;
     }
 
     const start = when.start ?? classMin;
     if (start === null) {
-      notes.push(`no start time in the title, skipped — add by hand: "${title}"`);
+      if (!isPast) notes.push(`no start time in the title, skipped — add by hand: "${title}"`);
       continue;
     }
     const end = when.end ?? (start + SLOT_MINUTES) % (24 * 60);
 
-    const year = resolveYear(when.month, when.day, when.weekday, ref);
-    if (!isRealDate(year, when.month, when.day)) continue;
-    const date = `${year}-${pad(when.month)}-${pad(when.day)}`;
     const eventId = `${ID_PREFIX}-${date}`;
     if (seen.has(eventId)) {
-      notes.push(`second gig on ${date}, skipped — add by hand: "${title}"`);
+      if (!isPast) notes.push(`second gig on ${date}, skipped — add by hand: "${title}"`);
       continue;
     }
     seen.add(eventId);

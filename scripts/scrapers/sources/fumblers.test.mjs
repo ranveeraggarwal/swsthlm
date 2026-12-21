@@ -137,6 +137,34 @@ describe('fumblers edge cases', () => {
     expect(isOutsideStockholm('Lundagatan 5')).toBe(false); // "lund" inside a street name
   });
 
+  it('resolves aliases and ignores aliases not present in venues.csv', () => {
+    const venueOf = venueMatcher(venues);
+    expect(venueOf('Årsta dansbana')).toBe('arstaliden');
+    expect(venueMatcher([{ id: 'other', name: 'Other Venue' }])('Årsta dansbana')).toBeNull();
+  });
+
+  it('rejects 24:30, accepts 24:00, and parses ASCII Swedish weekday abbreviations', () => {
+    expect(parseWhen('Fri 12 Feb, 20:00–24:30')).toMatchObject({ start: 20 * 60, end: null });
+    expect(parseWhen('Fri 12 Feb, 20:00–24:00')).toMatchObject({ start: 20 * 60, end: 0 });
+    expect(parseWhen('Man 1 Feb, 19–22')).toMatchObject({ month: 2, day: 1, weekday: 1, start: 19 * 60, end: 22 * 60 });
+  });
+
+  it('falls back to the band name if stripping the class note empties the middle segment', () => {
+    const { events: [e] } = parse(page('🎷 Fri 12 Feb · (beginner class 18:30) · Parken Söder'), { venues, refDate: REF });
+    expect(e).toMatchObject({ name: 'Fumblers', start: '18:30', end: '22:00', beginnerClass: '18:30' });
+  });
+
+  it('suppresses notes for past gigs left on Linktree', () => {
+    const afterDec20 = parse(html, { venues, refDate: { year: 2026, month: 12, day: 21 } });
+    expect(afterDec20.notes).toEqual([]);
+
+    const r = parse(page(
+      '🎷 Sun 20 Dec, 17–21 · Malformed Title',
+      '🎷 Sun 20 Dec · No Time · Parken Söder',
+    ), { venues, refDate: { year: 2026, month: 12, day: 21 } });
+    expect(r.notes).toEqual([]);
+  });
+
   it('throws when the page has no Linktree data', () => {
     expect(() => parse('<html></html>', { venues, refDate: REF })).toThrow(/__NEXT_DATA__/);
   });

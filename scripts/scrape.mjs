@@ -16,6 +16,7 @@
 
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import Papa from 'papaparse';
 import { validateData } from './validate-data.mjs';
 import { isSwingRelevant, looksLikeNoise } from './scrapers/lib/genre.mjs';
@@ -79,14 +80,15 @@ const weekdayOf = (iso) => WEEKDAY_BY_INDEX[new Date(`${iso}T00:00:00Z`).getUTCD
 // series occurrences (a series occupies a date iff venue+weekday match and the
 // date is inside [valid_from, valid_to] and it isn't ended/draft). This mirrors
 // expand.ts's notion of coverage without stepping, so there's no DST exposure.
-function buildCoverage(oneoffs, series) {
+export function buildCoverage(oneoffs, series) {
   const covered = new Set();
+  function add(venueId, date, endDate) {
+    const end = endDate || date;
+    if (!venueId || !date) return;
+    for (let d = date; d <= end; d = addDays(d, 1)) covered.add(`${venueId}|${d}`);
+  }
   for (const r of oneoffs.rows) {
-    const v = val(r, 'venue_id');
-    const start = val(r, 'date');
-    const end = val(r, 'end_date') || start;
-    if (!v || !start) continue;
-    for (let d = start; d <= end; d = addDays(d, 1)) covered.add(`${v}|${d}`);
+    add(val(r, 'venue_id'), val(r, 'date'), val(r, 'end_date'));
   }
   function findSeries(venueId, date) {
     return series.rows.find((s) => {
@@ -100,6 +102,7 @@ function buildCoverage(oneoffs, series) {
     });
   }
   return {
+    add,
     has(venueId, date) {
       if (covered.has(`${venueId}|${date}`)) return true;
       return !!findSeries(venueId, date);
@@ -114,6 +117,92 @@ function buildCoverage(oneoffs, series) {
   };
 }
 
+// Classify candidates against existing data and earlier proposals in the same
+// run. Dedupes exact id collisions first, then prevents two sources from
+// proposing duplicate one-offs or duplicate series exceptions for the same
+// (venueId, date) — earlier sources in SOURCES win.
+export function classifyCandidates(candidates, { oneoffs, series, exceptions }) {
+  const coverage = buildCoverage(oneoffs, series);
+  const existingById = new Map(oneoffs.rows.map((r) => [val(r, 'id'), r]));
+  const collisionNotes = [];
+
+  // Two candidates with the same id would both be classified against the same
+  // existing row, and the text write would let the last one silently replace
+  // the first. Keep the first and flag the rest for a human instead.
+  const seenIds = new Set();
+  const unique = [];
+  for (const c of candidates) {
+    if (seenIds.has(c.id)) {
+      collisionNotes.push(`⚠️ \`${c.id}\`: more than one event scraped for this id — kept the first, dropped "${c.name}"; add it by hand if it's a separate event`);
+      continue;
+    }
+    seenIds.add(c.id);
+    unique.push(c);
+  }
+
+  const added = [];
+  const updated = [];
+  const addedExceptions = [];
+  const updatedExceptions = [];
+  const proposedExceptionKeys = new Set();
+  let skipped = 0;
+
+  for (const c of unique) {
+    const row = candidateToRow(c);
+    const prior = existingById.get(c.id);
+    if (prior) {
+      // Scraper-owned row exists: merge in the fields that actually changed
+      // (human reviews the diff). computeRowUpdate ignores empty scraped
+      // values, so a parser gap can never blank a curated field.
+      const { changedFields, merged, changes } = computeRowUpdate(prior, row);
+      if (changedFields.length) updated.push({ row: merged, changes });
+      else skipped += 1;
+    } else {
+      const seriesId = coverage.seriesIdFor(c.venueId, c.date);
+      if (seriesId) {
+        const exKey = `${seriesId}|${c.date}`;
+        if (proposedExceptionKeys.has(exKey)) {
+          skipped += 1; // earlier source already proposed an exception for this occurrence
+          continue;
+        }
+        // Date covered by a series: compare scraped fields to the resolved
+        // occurrence (series defaults + any existing exception) and propose an
+        // exception only when something material changed.
+        const resolved = resolveOccurrence(seriesId, c.date, series, exceptions);
+        const changes = computeExceptionChanges(row, resolved);
+        if (changes.length) {
+          proposedExceptionKeys.add(exKey);
+          const exRow = Object.fromEntries(EXCEPTION_FIELDS.map((f) => [f, '']));
+          exRow.series_id = seriesId;
+          exRow.date = c.date;
+          for (const { field, to } of changes) exRow[field] = to;
+
+          const existingEx = exceptions.rows.find(
+            (e) => val(e, 'series_id') === seriesId && val(e, 'date') === c.date,
+          );
+          const changeLabels = changes.map(({ field, from, to }) => `${field}: "${from}" → "${to}"`);
+          if (existingEx) {
+            const mergedEx = { ...existingEx };
+            for (const { field, to } of changes) mergedEx[field] = to;
+            updatedExceptions.push({ row: mergedEx, changes: changeLabels });
+          } else {
+            addedExceptions.push({ row: exRow, changes: changeLabels });
+          }
+        } else {
+          skipped += 1;
+        }
+      } else if (coverage.has(c.venueId, c.date)) {
+        skipped += 1; // covered by a one-off (existing or added earlier this run) under a different id
+      } else {
+        added.push(row);
+        coverage.add(c.venueId, c.date, c.endDate);
+      }
+    }
+  }
+
+  return { added, updated, addedExceptions, updatedExceptions, skipped, collisionNotes };
+}
+
 async function main() {
   const venues = readDataset('venues');
   const series = readDataset('series');
@@ -122,8 +211,6 @@ async function main() {
   const bands = readDataset('bands');
 
   const today = stockholmToday();
-  const coverage = buildCoverage(oneoffs, series);
-  const existingById = new Map(oneoffs.rows.map((r) => [val(r, 'id'), r]));
   const roster = loadBands(BANDS_PATH);
   const existingBandIds = new Set(bands.rows.map((r) => val(r, 'id')).filter(Boolean));
 
@@ -199,71 +286,10 @@ async function main() {
     }
   }
 
-  // Two candidates with the same id would both be classified against the same
-  // existing row, and the text write would let the last one silently replace
-  // the first. Keep the first and flag the rest for a human instead.
-  const seenIds = new Set();
-  const unique = [];
-  for (const c of candidates) {
-    if (seenIds.has(c.id)) {
-      sourceNotes.push(`⚠️ \`${c.id}\`: more than one event scraped for this id — kept the first, dropped "${c.name}"; add it by hand if it's a separate event`);
-      continue;
-    }
-    seenIds.add(c.id);
-    unique.push(c);
-  }
-
-  const added = [];
-  const updated = [];
-  const addedExceptions = [];
-  const updatedExceptions = [];
-  let skipped = 0;
-
-  for (const c of unique) {
-    const row = candidateToRow(c);
-    const prior = existingById.get(c.id);
-    if (prior) {
-      // Scraper-owned row exists: merge in the fields that actually changed
-      // (human reviews the diff). computeRowUpdate ignores empty scraped
-      // values, so a parser gap can never blank a curated field.
-      const { changedFields, merged, changes } = computeRowUpdate(prior, row);
-      if (changedFields.length) updated.push({ row: merged, changes });
-      else skipped += 1;
-    } else {
-      const seriesId = coverage.seriesIdFor(c.venueId, c.date);
-      if (seriesId) {
-        // Date covered by a series: compare scraped fields to the resolved
-        // occurrence (series defaults + any existing exception) and propose an
-        // exception only when something material changed.
-        const resolved = resolveOccurrence(seriesId, c.date, series, exceptions);
-        const changes = computeExceptionChanges(row, resolved);
-        if (changes.length) {
-          const exRow = Object.fromEntries(EXCEPTION_FIELDS.map((f) => [f, '']));
-          exRow.series_id = seriesId;
-          exRow.date = c.date;
-          for (const { field, to } of changes) exRow[field] = to;
-
-          const existingEx = exceptions.rows.find(
-            (e) => val(e, 'series_id') === seriesId && val(e, 'date') === c.date,
-          );
-          const changeLabels = changes.map(({ field, from, to }) => `${field}: "${from}" → "${to}"`);
-          if (existingEx) {
-            const mergedEx = { ...existingEx };
-            for (const { field, to } of changes) mergedEx[field] = to;
-            updatedExceptions.push({ row: mergedEx, changes: changeLabels });
-          } else {
-            addedExceptions.push({ row: exRow, changes: changeLabels });
-          }
-        } else {
-          skipped += 1;
-        }
-      } else if (coverage.has(c.venueId, c.date)) {
-        skipped += 1; // covered by a one-off under a different id
-      } else {
-        added.push(row);
-      }
-    }
-  }
+  const {
+    added, updated, addedExceptions, updatedExceptions, skipped, collisionNotes,
+  } = classifyCandidates(candidates, { oneoffs, series, exceptions });
+  sourceNotes.push(...collisionNotes);
 
   // --- surgical text writes (events + exceptions + new acts), append/replace as text ---
   const oneoffsLines = readFileSync(ONEOFFS_PATH, 'utf-8').replace(/\n+$/, '').split('\n');
@@ -410,4 +436,6 @@ function buildNewBandsReport(rows) {
   return `${lines.join('\n')}\n`;
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

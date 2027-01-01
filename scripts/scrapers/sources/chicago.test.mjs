@@ -172,6 +172,47 @@ describe('chicago parser', () => {
       expect(e.description).not.toMatch(/TBA|DJ:/);
     });
 
+    it('reads "music from DJs" in the blurb as a DJ night', () => {
+      const [e] = parse(withBlurb('After "The Snowball" Rhythm Club Hang Out', [
+        "We'll have music from DJs suitable for Balboa or any up-tempo swing dance.",
+      ]));
+      expect(e.music).toBe('dj');
+      expect(e.dj).toBeFalsy();
+    });
+
+    it('reads "dancing to the house DJ" in the blurb as a DJ night', () => {
+      const [e] = parse(withBlurb('THE BLUE ROOM – BLUES NITE', [
+        '21:00 – 00:00 - The Blue Room Blues Nite, blues social dancing to the house DJ',
+      ]));
+      expect(e.music).toBe('dj');
+      expect(e.dj).toBeFalsy();
+    });
+
+    it('reads a DJ named mid-prose ("favorite DJs - Name.") and takes the name out', () => {
+      const [e] = parse(withBlurb('The Swing Dance After Party!', [
+        "Come and dance. This night we'll have swing music, tempos suitable for Lindy Hop, from one of our favorite DJs - Salta Katten.",
+        'Most Welcome!',
+      ]));
+      expect(e.music).toBe('dj');
+      expect(e.dj).toBe('Salta Katten');
+      expect(e.description).toBe(
+        "Come and dance. This night we'll have swing music, tempos suitable for Lindy Hop, from one of our favorite DJs.\\n\\nMost Welcome!",
+      );
+    });
+
+    it('stays live when DJs are only mentioned alongside live music', () => {
+      for (const blurb of [
+        'Live music by Hornsgatan Ramblers, and music from DJs in the breaks.',
+        'Musik av Tommy Löbels storband och DJ i pausen.',
+        'Socialdans till livemusik varje onsdag, och emellanåt till stans vassaste DJs.',
+        'Allt som oftast till levande musik men emellanåt till stans vassaste DJs.',
+      ]) {
+        const [e] = parse(withBlurb('Chicago Julavslutning', [blurb]));
+        expect(e.music).toBe('live');
+        expect(e.dj).toBeFalsy();
+      }
+    });
+
     it("files every Zinken's Rhythm Club edition as balboa", () => {
       for (const title of ["Zinken's Rhythm Club", 'Zinken’s Rhythm Club - Saturday Edition']) {
         const [e] = parse(withBlurb(title, [intro, outro]));

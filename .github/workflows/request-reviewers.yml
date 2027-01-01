@@ -7,7 +7,7 @@ name: Request maintainer reviews
 # request reviewers. Never checks out or executes PR head code — only reads
 # .github/maintainers.txt from the default branch via the GitHub API.
 #
-# Note: PRs opened by GITHUB_TOKEN workflows (scrape, form-sync, mark-ended)
+# Note: PRs opened by GITHUB_TOKEN workflows (scrape, form-sync)
 # do not trigger pull_request_target, so those workflows pass reviewers
 # directly to peter-evans/create-pull-request from the same maintainers file.
 

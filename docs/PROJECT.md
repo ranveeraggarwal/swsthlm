@@ -67,8 +67,8 @@ column per overridable field.
 A build-time expansion step turns series + exceptions into concrete occurrences
 for the next ~10 weeks. `status` provides the draft/live gate; `cancelled` is a
 per-date exception, never a deletion, so the site can *show* the cancellation.
-Past one-offs are retained as `status=ended`, never deleted — the build renders
-only `live`.
+Past events are retained, never deleted, and need no status change — the build
+drops them by date.
 
 ## 3. Decisions on record
 
@@ -88,7 +88,7 @@ first and argue against it, rather than around it.
 | Form responses are read from a **published CSV**, not the Sheets API with a service account | [`architecture/FORM_SYNC.md`](architecture/FORM_SYNC.md) |
 | Form rows land as `status=live`; the `draft`-then-promote step was tried and removed as redundant with PR review | [`architecture/FORM_SYNC.md`](architecture/FORM_SYNC.md) |
 | Corrections are a one-way report to a human, never auto-matched and applied | [`architecture/FORM_SYNC.md`](architecture/FORM_SYNC.md) |
-| Cancellations are exceptions, never deletions; past events become `status=ended`, never deleted | [`DATA.md`](DATA.md) |
+| Cancellations are exceptions, never deletions; past events are never deleted, and drop off **by date**, not by a status flip | [`DATA.md`](DATA.md) |
 | Nothing may invent a venue — an unknown one is flagged for a human, never created | [`DATA.md`](DATA.md), [`architecture/SCRAPERS.md`](architecture/SCRAPERS.md) |
 | Overlapping-event detection is a CI **warning**, not a failure — some venues genuinely run two things at once | [`DATA.md`](DATA.md) |
 | Swing-adjacent events get a **named** style (`rock-n-roll`), never a catch-all `other` — a chip that says nothing is no chip, and a bucket invites everything | [`DATA.md`](DATA.md) |

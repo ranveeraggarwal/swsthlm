@@ -115,12 +115,12 @@ Same shape as `series.csv` minus the recurrence columns, plus explicit dates.
 | `end_date` | no | `YYYY-MM-DD` | Set for multi-day continuous events (e.g. Danshuset Fri+Sat). Inclusive. Build expands to one occurrence per day, sharing one card. |
 | `start`, `end` | yes | `HH:MM` | |
 | `price`, `payment`, `beginner_class`, `music`, `dj`, `band`, `organizer`, `url`, `description` | as for series | | |
-| `status` | yes | `draft` \| `live` \| `ended` \| `cancelled` | `cancelled` is a row-level status for one-offs (no exception to attach). `ended` is terminal: the event happened and the row is **kept for the archive**, but it never renders on the live calendar. |
+| `status` | yes | `draft` \| `live` \| `ended` \| `cancelled` | `cancelled` is a row-level status for one-offs (no exception to attach). `ended` hides the row everywhere while keeping it in the file; a past event **doesn't need it** (see below). |
 | `taster_class` | no | `HH:MM` | Appended as the last column, one-off only — a standalone taster/workshop class before the main event (e.g. a musicality taster before a jam), distinct from `beginner_class`. A time means "taster starts at this time." Renders its own chip; unlike `beginner_class` there's no bare `yes` form, since a taster is always at a specific time. Who teaches it and what it covers stays in `description` — only the time is structured. |
 
 For multi-day events with different content per day (e.g. a festival with separate band lineups), use one row per day with distinct IDs. The dedupe-collapse logic on the renderer only merges rows that share an ID.
 
-**Past one-offs are retained, not deleted.** Once an event is over, set its `status` to `ended` rather than removing the row — we keep the history for a future archive view. The build excludes anything that isn't `live` from the calendar, so an `ended` row is invisible today but available later. (Leaving a past event as `live` is a warning for 30 days and fails CI after that — the nightly `mark-ended` job normally does the flip for you; see the validation rules.)
+**Past one-offs are retained, not deleted — and need no status change.** Leave the row as `live`; the build works from its dates. Once an event is over it drops off the calendar by itself, its permalink stays up for 30 days (marked as ended) so shared links keep working, and it stays in the ICS feed for a year so it doesn't vanish from subscribers' calendars. Don't flip a finished event to `ended`: that removes the permalink and the ICS entry immediately. (A bot used to do that flip through a monthly PR; it was removed for this reason. Older rows still carry `ended`, which is fine.)
 
 ## `bands.csv`
 
@@ -160,11 +160,9 @@ The schema check runs on every PR touching `/data/`. It fails the PR on:
 - A duplicate `id` within a file
 - A date-like string inside a description (warning, not fail)
 - A URL that doesn't respond 200 (warning, not fail — Facebook events fail constantly)
-- A `live` oneoff more than 30 days past its last day — that long a lag means the nightly `mark-ended` job has stopped running
 
 Lints that open a comment but don't fail:
 
-- A `live` oneoff entirely in the past (mark it `ended` to keep it for the archive). Warning, not fail, for the first 30 days: [`scripts/mark-ended.mjs`](../scripts/mark-ended.mjs) flips these nightly but its review PR waits on a human merge, and the data workflow runs on *every* PR — so failing on the lag would redden PRs that touch no data at all, for a fix already queued.
 - TBA in `dj` or `band` for any live event within 7 days
 - Series approaching `valid_to` (within 4 weeks)
 - A source whose scraper hasn't produced a non-empty diff in 3+ weeks
@@ -192,7 +190,7 @@ p-tzz-dah,2026-06-16,,,,Emma Lundqvist,,,,,
 zinkens-rhythm-club,2026-07-02,yes,,,,,,,Venue closed for renovation,
 ```
 
-**End a series.** Edit the row in `series.csv`: set `valid_to` to the last date, and `status` to `live` until that date passes. After the date, set `status=ended`. Don't delete the row — it's referenced by historical exceptions.
+**End a series.** Edit the row in `series.csv`: set `valid_to` to the last date and leave `status` as `live`. The series stops by itself after that date. Don't delete the row — it's referenced by historical exceptions.
 
 **Add Danshuset (two-day one-off).** One row in `oneoffs.csv` with `date=2026-08-28`, `end_date=2026-08-29`. The build creates two occurrences sharing one card.
 

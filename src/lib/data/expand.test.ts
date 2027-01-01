@@ -269,6 +269,16 @@ describe('expandOneoff', () => {
     ).toHaveLength(2);
   });
 
+  it('drops a past live one-off by date alone, keeping it only within the lookback', () => {
+    const live = { ...danshuset, status: 'live' as const, date: '2026-06-01', endDate: undefined };
+    const count = (today: string, lookbackDays?: number) =>
+      expandOneoff(live, { today, lookbackDays }).length;
+    expect(count('2026-06-01')).toBe(1); // still on the calendar on the night
+    expect(count('2026-06-02')).toBe(0); // gone the day after, no status change
+    expect(count('2026-07-01', 30)).toBe(1); // permalink alive on day 30
+    expect(count('2026-07-02', 30)).toBe(0); // and gone on day 31
+  });
+
   it('never renders an ended one-off, even with includeDrafts (archived)', () => {
     expect(expandOneoff({ ...danshuset, status: 'ended' }, { today: '2026-06-01' })).toEqual([]);
     expect(

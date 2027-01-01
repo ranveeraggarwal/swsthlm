@@ -184,48 +184,12 @@ describe('duplicate ids', () => {
   });
 });
 
-describe('past live one-off', () => {
-  it('warns, but does not error, on a recently-passed live one-off', () => {
-    // Inside the grace period the nightly mark-ended job owns this fix; failing
-    // here would redden every open PR while its review PR waits to be merged.
-    const { errors, warnings } = run({ oneoffs: { rows: [oneoff({ date: '2026-06-01' })] } });
+describe('past one-offs', () => {
+  // The build drops past events by date, so no status flip is ever needed.
+  it.each(['live', 'ended', 'cancelled'])('accepts a long-past %s one-off without comment', (status) => {
+    const { errors, warnings } = run({ oneoffs: { rows: [oneoff({ date: '2025-01-10', status })] } });
     expect(errors).toEqual([]);
-    expect(joined(warnings)).toMatch(/entirely in the past/);
-  });
-
-  it('still warns rather than errors on the last day of the grace period', () => {
-    const { errors, warnings } = run({ oneoffs: { rows: [oneoff({ date: '2026-05-14' })] } });
-    expect(errors).toEqual([]);
-    expect(joined(warnings)).toMatch(/entirely in the past/);
-  });
-
-  it('errors once a live one-off is stale beyond the grace period', () => {
-    const { errors } = run({ oneoffs: { rows: [oneoff({ date: '2026-05-13' })] } });
-    expect(joined(errors)).toMatch(/entirely in the past/);
-    expect(joined(errors)).toMatch(/mark-ended job/);
-  });
-
-  it('measures staleness from end_date on a multi-day run', () => {
-    // The run started well beyond the grace period but ended inside it.
-    const { errors, warnings } = run({ oneoffs: { rows: [oneoff({ date: '2026-04-01', end_date: '2026-06-01' })] } });
-    expect(errors).toEqual([]);
-    expect(joined(warnings)).toMatch(/entirely in the past/);
-  });
-
-  it('does not error on a cancelled past one-off (history is allowed)', () => {
-    const { errors } = run({ oneoffs: { rows: [oneoff({ date: '2026-06-01', status: 'cancelled' })] } });
-    expect(errors).toEqual([]);
-  });
-
-  it('does not error on an ended past one-off (kept for the archive)', () => {
-    const { errors, warnings } = run({ oneoffs: { rows: [oneoff({ date: '2026-06-01', status: 'ended' })] } });
-    expect(errors).toEqual([]);
-    expect(joined(warnings)).not.toMatch(/entirely in the past/);
-  });
-
-  it('honours end_date — a multi-day run ending today is not past', () => {
-    const { errors } = run({ oneoffs: { rows: [oneoff({ date: '2026-06-11', end_date: '2026-06-13' })] } });
-    expect(errors).toEqual([]);
+    expect(warnings).toEqual([]);
   });
 });
 
@@ -263,6 +227,24 @@ describe('warnings (non-failing)', () => {
 });
 
 describe('clash detection (#93)', () => {
+  it('ignores clashes that are entirely in the past', () => {
+    const { warnings } = run({
+      oneoffs: {
+        rows: [
+          oneoff({ id: 'o1', date: '2026-05-02', start: '19:00', end: '22:00' }),
+          oneoff({ id: 'o2', date: '2026-05-02', start: '20:00', end: '23:00' }),
+        ],
+      },
+      series: {
+        rows: [
+          series({ id: 's1', valid_from: '2026-01-01', valid_to: '2026-05-30' }),
+          series({ id: 's2', valid_from: '2026-01-01', valid_to: '2026-05-30' }),
+        ],
+      },
+    });
+    expect(joined(warnings)).not.toMatch(/possible duplicate entry/);
+  });
+
   it('warns when two live oneoffs at the same venue overlap in time on the same date', () => {
     const { errors, warnings } = run({
       oneoffs: {

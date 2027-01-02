@@ -123,7 +123,8 @@ export function expandOneoff(
   opts: ExpandOptions
 ): Occurrence[] {
   const includeDrafts = opts.includeDrafts ?? false;
-  // `ended` is terminal — kept for the archive, never on the live calendar.
+  // `ended` hides the row outright, lookback included. Merely being in the past
+  // doesn't need it: the lookback window below handles that by date.
   if (oneoff.status === 'ended') return [];
   if (oneoff.status === 'draft' && !includeDrafts) return [];
 

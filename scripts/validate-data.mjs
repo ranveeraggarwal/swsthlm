@@ -27,15 +27,6 @@ const WEEKDAYS = new Set([
 const SERIES_STATUS = new Set(['draft', 'live', 'ended']);
 const ONEOFF_STATUS = new Set(['draft', 'live', 'ended', 'cancelled']);
 const DANCEABILITY = new Set(['1', '2', '3', '4', '5']);
-// How long a `live` one-off may sit past its last day before the gate fails on
-// it. scripts/mark-ended.mjs flips those rows to `ended` nightly, but its PR
-// waits on a human merge, so a few days of lag is normal operation rather than
-// a data error — and this workflow runs on *every* PR (no path filter, see
-// .github/workflows/validate-data.yml), so failing on the lag reddens PRs that
-// touch no data at all, for a fix already sitting in the bot's review PR.
-// Inside the window it warns; past it, the automation itself is broken and
-// that is worth failing on.
-const ENDED_GRACE_DAYS = 30;
 // Band-roster trust flag: yes = trusted swing band, no = known not-swing
 // (suppressed), unknown = surfaced and awaiting a human decision.
 const SWING = new Set(['yes', 'no', 'unknown']);
@@ -277,18 +268,6 @@ export function validateData(datasets, opts = {}) {
     const venueId = val(row, 'venue_id');
     if (venueId && !venueIds.has(venueId)) err('oneoffs', n, `venue_id "${venueId}" not found in venues.csv`);
 
-    // A live one-off entirely in the past should be marked `ended` (kept for
-    // the archive) rather than left `live` — but only warn about it while the
-    // nightly job still has a plausible shot at it. See ENDED_GRACE_DAYS.
-    const last = endDate && isRealDate(endDate) ? endDate : date;
-    if (status === 'live' && last && isRealDate(last) && last < today) {
-      const msg = `live one-off is entirely in the past (last day ${last} < ${today}) — mark it status=ended`;
-      if (last < addDays(today, -ENDED_GRACE_DAYS)) {
-        err('oneoffs', n, `${msg} (over ${ENDED_GRACE_DAYS} days stale — is the mark-ended job still running?)`);
-      } else {
-        warn('oneoffs', n, msg);
-      }
-    }
     // TBA within 7 days for a live-music night.
     if (status === 'live' && val(row, 'music') === 'live' && date && isRealDate(date) && date >= today && date <= addDays(today, 7) && !val(row, 'band')) {
       warn('oneoffs', n, `live-music night within 7 days (${date}) has no band yet`);
@@ -334,6 +313,8 @@ export function validateData(datasets, opts = {}) {
 
     // Live one-offs with well-formed venue/dates/times, one entry per row
     // carrying every date it covers (so a multi-day clash is reported once).
+    // Past dates are skipped: finished events stay `live` in the CSV, and a
+    // clash nobody can act on any more would otherwise warn forever.
     const liveOneoffs = [];
     (datasets.oneoffs?.rows ?? []).forEach((row, i) => {
       const n = i + 2;
@@ -344,13 +325,16 @@ export function validateData(datasets, opts = {}) {
       const start = val(row, 'start');
       const end = val(row, 'end');
       if (!venueId || !isRealDate(date) || !isRealDate(endDate) || !isTime(start) || !isTime(end)) return;
-      liveOneoffs.push({ n, id: val(row, 'id'), venueId, start, end, dates: datesInRange(date, endDate) });
+      const dates = datesInRange(date, endDate).filter((d) => d >= today);
+      if (dates.length === 0) return;
+      liveOneoffs.push({ n, id: val(row, 'id'), venueId, start, end, dates });
     });
 
-    // Live series, kept alongside their row number for messages.
+    // Live series that haven't finished their run, kept alongside their row
+    // number for messages.
     const liveSeries = (datasets.series?.rows ?? [])
       .map((row, i) => ({ row, n: i + 2 }))
-      .filter(({ row }) => val(row, 'status') === 'live');
+      .filter(({ row }) => val(row, 'status') === 'live' && !(val(row, 'valid_to') && val(row, 'valid_to') < today));
 
     const exceptionByKey = new Map(
       (datasets.exceptions?.rows ?? []).map((row) => [`${val(row, 'series_id')}|${val(row, 'date')}`, row])

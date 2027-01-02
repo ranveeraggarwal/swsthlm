@@ -172,6 +172,25 @@ const UNKNOWN = /^(?:tba|tbc|t\.b\.a\.?)?$/i;
 // "up-tempo DJ music for fast dancing", "Elevdanserna är DJ-kvällar".
 const DJ_PROSE = /\bDJ[\s-]?(?:music\b|musik\b|kväll)/i;
 
+// The same fact the other way round: "music from DJs", "swing music, …, from
+// one of our favorite DJs", "musik från DJ …", or "dancing to the house DJ".
+// Kept to one sentence, and a sentence that also mentions live music, a band,
+// or break-fill DJing ("in the breaks", "i pausen") doesn't count.
+const MUSIC_FROM_DJ = /(?<!\p{L})(?:music|musik|tunes)(?!\p{L}).*(?<!\p{L})(?:from|by|från|av)(?!\p{L}).*\bDJs?\b/iu;
+const DANCE_TO_DJ = /(?:dancing|dans(?:a|ar)?)(?!\p{L}).*(?<!\p{L})(?:to|till)(?!\p{L}).*\bDJs?\b/iu;
+const LIVE_PROSE = /(?<!\p{L})(?:live|levande|livemusik|(?:stor|live|jazz|swing|blues|dans|hus|house|gäst|kvälls|cover|rock)?band(?:et|en|s)?|orkester(?:n|ns)?|orchestras?)(?!\p{L})/iu;
+const BREAK_PROSE = /(?<!\p{L})(?:in the breaks?|between (?:the )?sets|i paus(?:en|erna)|mellan set(?:en|ten))(?!\p{L})/iu;
+
+const saysDjNight = (line) => DJ_PROSE.test(line)
+  || line.split(/[.!?]+(?:\s|$)/).some((s) => (
+    (MUSIC_FROM_DJ.test(s) || DANCE_TO_DJ.test(s)) && !LIVE_PROSE.test(s) && !BREAK_PROSE.test(s)
+  ));
+
+// A DJ named at the end of such a sentence: "… one of our favorite DJs - Salta
+// Katten." Needs the spaced dash and a capitalised name, so ordinary prose
+// after "DJs" is never mistaken for one.
+const DJ_INLINE = /(\bDJs?)\s+[-–—]\s+(\p{Lu}[^.!?,;:()]*?)(?=\s*(?:[.!?]|$))/u;
+
 // The `.desc` body is the organizer's blurb. Two pieces of chrome come off:
 // a leading line repeating the event title, and the studio sign-off that
 // closes every post.
@@ -181,7 +200,8 @@ const DJ_PROSE = /\bDJ[\s-]?(?:music\b|musik\b|kväll)/i;
 // newline (docs/DATA.md "Description hygiene") — the CSV row stays one line.
 //
 // Besides the prose, the blurb is read for who is playing: `dj` from a
-// "DJ: …" line, and `djNight` when it says the night is DJ-played at all.
+// "DJ: …" line or a "… DJs - Name." sentence (either way the name leaves the
+// prose), and `djNight` when it says the night is DJ-played at all.
 function parseBody($, name) {
   const $body = $('.desc').first();
   if (!$body.length) return { description: '', dj: undefined, djNight: false };
@@ -201,17 +221,25 @@ function parseBody($, name) {
       .filter((line) => !/^chicago swing dance studio$/i.test(line)));
 
   const lines = paragraphs.flat();
-  const djName = lines.map((line) => DJ_LINE.exec(line)?.[1].trim()).find((n) => n !== undefined);
+  const djNight = lines.some((line) => DJ_LINE.test(line) || saysDjNight(line));
+  const djLine = lines.map((line) => DJ_LINE.exec(line)?.[1].trim()).find((n) => n !== undefined);
+  const inlineSource = djLine === undefined
+    ? lines.find((line) => saysDjNight(line) && DJ_INLINE.test(line))
+    : undefined;
+  const djName = djLine ?? (inlineSource && DJ_INLINE.exec(inlineSource)[2].trim());
 
   const description = paragraphs
-    .map((para) => para.filter((line) => !DJ_LINE.test(line)).join('\\n'))
+    .map((para) => para
+      .filter((line) => !DJ_LINE.test(line))
+      .map((line) => (line === inlineSource ? line.replace(DJ_INLINE, '$1') : line))
+      .join('\\n'))
     .filter(Boolean)
     .join('\\n\\n');
 
   return {
     description,
     dj: djName && !UNKNOWN.test(djName) ? djName : undefined,
-    djNight: djName !== undefined || lines.some((line) => DJ_PROSE.test(line)),
+    djNight,
   };
 }
 

@@ -174,16 +174,16 @@ const DJ_PROSE = /\bDJ[\s-]?(?:music\b|musik\b|kväll)/i;
 
 // The same fact the other way round: "music from DJs", "swing music, …, from
 // one of our favorite DJs", "musik från DJ …", or "dancing to the house DJ".
-// Kept to one sentence, and a sentence that also mentions live music or a band
-// doesn't count: "live music by X, and music from a DJ in the breaks" isn't a
-// DJ night.
+// Kept to one sentence, and a sentence that also mentions live music, a band,
+// or break-fill DJing ("in the breaks", "i pausen") doesn't count.
 const MUSIC_FROM_DJ = /(?<!\p{L})(?:music|musik|tunes)(?!\p{L}).*(?<!\p{L})(?:from|by|från|av)(?!\p{L}).*\bDJs?\b/iu;
 const DANCE_TO_DJ = /(?:dancing|dans(?:a|ar)?)(?!\p{L}).*(?<!\p{L})(?:to|till)(?!\p{L}).*\bDJs?\b/iu;
-const LIVE_PROSE = /(?<!\p{L})(?:live|levande|livemusik|(?:\p{L}*band|orkester|orchestra)(?:et|en|s)?)(?!\p{L})/iu;
+const LIVE_PROSE = /(?<!\p{L})(?:live|levande|livemusik|(?:stor|live|jazz|swing|blues|dans|hus|house|gäst|kvälls|cover|rock)?band(?:et|en|s)?|orkester(?:n|ns)?|orchestras?)(?!\p{L})/iu;
+const BREAK_PROSE = /(?<!\p{L})(?:in the breaks?|between (?:the )?sets|i paus(?:en|erna)|mellan set(?:en|ten))(?!\p{L})/iu;
 
 const saysDjNight = (line) => DJ_PROSE.test(line)
   || line.split(/[.!?]+(?:\s|$)/).some((s) => (
-    (MUSIC_FROM_DJ.test(s) || DANCE_TO_DJ.test(s)) && !LIVE_PROSE.test(s)
+    (MUSIC_FROM_DJ.test(s) || DANCE_TO_DJ.test(s)) && !LIVE_PROSE.test(s) && !BREAK_PROSE.test(s)
   ));
 
 // A DJ named at the end of such a sentence: "… one of our favorite DJs - Salta

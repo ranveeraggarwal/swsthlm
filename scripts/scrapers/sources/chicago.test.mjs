@@ -200,10 +200,12 @@ describe('chicago parser', () => {
       );
     });
 
-    it('stays live when DJs are only mentioned alongside live music', () => {
+    it('stays live when DJs are only mentioned alongside live music or in the breaks', () => {
       for (const blurb of [
         'Live music by Hornsgatan Ramblers, and music from DJs in the breaks.',
+        'Hornsgatan Ramblers spelar tre set. In the breaks we have music from DJs.',
         'Musik av Tommy Löbels storband och DJ i pausen.',
+        'Hornsgatan Ramblers spelar. I pauserna spelas musik från DJs.',
         'Socialdans till livemusik varje onsdag, och emellanåt till stans vassaste DJs.',
         'Allt som oftast till levande musik men emellanåt till stans vassaste DJs.',
       ]) {
@@ -211,6 +213,14 @@ describe('chicago parser', () => {
         expect(e.music).toBe('live');
         expect(e.dj).toBeFalsy();
       }
+    });
+
+    it('does not mistake Swedish words ending in "band" (like samband) for a live band', () => {
+      const [e] = parse(withBlurb('Rhythm Club Hang Out', [
+        'I samband med The Snowball bjuder vi på musik från DJs hela kvällen.',
+      ]));
+      expect(e.music).toBe('dj');
+      expect(e.dj).toBeFalsy();
     });
 
     it("files every Zinken's Rhythm Club edition as balboa", () => {

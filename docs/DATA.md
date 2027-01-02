@@ -72,7 +72,7 @@ The most-edited file. Most weekly entries live here.
 | `organizer` | yes | string | "By" line on the card. "Sprallen", not the venue name (unless they're the same). |
 | `url` | yes | URL | Ticket or info link. Must respond 200. |
 | `description` | no | string | Prose blurb. See "Description hygiene" below. |
-| `status` | yes | `draft` \| `live` \| `ended` | `draft` doesn't render. `ended` doesn't render and produces no future occurrences. |
+| `status` | yes | `draft` \| `live` \| `ended` | `draft` doesn't render. `ended` hides the row everywhere (lookback and ICS included) while keeping it in the file; a finished series with `valid_to` set **doesn't need it**. |
 | `valid_from` | yes | `YYYY-MM-DD` | First date the series runs. |
 | `valid_to` | no | `YYYY-MM-DD` | Last date inclusive. Empty = open-ended. |
 

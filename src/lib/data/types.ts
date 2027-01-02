@@ -13,9 +13,10 @@ export type Weekday =
   | 'saturday'
   | 'sunday';
 
-export type SeriesStatus = 'draft' | 'live' | 'ended';
 // `ended` hides a row everywhere, permalinks and ICS history included. Past
-// events don't need it — expansion drops them by date; see docs/DATA.md.
+// events and finished series don't need it — expansion drops them by date;
+// see docs/DATA.md.
+export type SeriesStatus = 'draft' | 'live' | 'ended';
 export type OneoffStatus = 'draft' | 'live' | 'ended' | 'cancelled';
 // How suitable the venue's floor is for social swing dancing (1 = tableside pub,
 // 5 = dedicated sprung dance studio). Venue-level fact; see docs/DATA.md.
